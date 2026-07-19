@@ -2,7 +2,7 @@
 
 ### Decision
 
-Use OpenRouter for hosted LLM evaluation.
+OpenRouter may be used during development as a gateway for hosted LLM providers. This does not alter the provider abstraction or the frozen architecture.
 
 ### Reason
 
