@@ -1,0 +1,40 @@
+# Dockerfile.playwright — render-worker risk spike (IMPLEMENTATION_PLAN.md
+# Task 1.8). Today this only runs scripts/playwright_smoke.py; Task 1.12
+# wires this same image into docker-compose.yml as the real render-worker
+# once Phase 2's render logic exists.
+#
+# Based directly on Microsoft's official Playwright Python image so the
+# installed `playwright` pip package and the downloaded browser binaries
+# are guaranteed to match — pip-package/browser-binary version mismatch is
+# the single most common cause of "works on my machine, fails in CI"
+# Playwright failures, which is exactly the risk this task exists to
+# retire (ARCHITECTURE.md §22, risk #1, High/High). The pinned tag here
+# must stay in sync with the `playwright` version in pyproject.toml — see
+# docs/DECISIONS.md.
+FROM mcr.microsoft.com/playwright/python:v1.61.0-noble
+
+# ARCHITECTURE.md §7.8 — Chromium only. The base image ships Firefox and
+# WebKit (and an ffmpeg helper for video capture) too; this project never
+# launches either browser, so drop all three to keep the image lean.
+RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-* /ms-playwright/ffmpeg-*
+
+# The base image pre-downloads the browser binaries but does NOT install
+# the `playwright` Python package itself (verified by inspection — this
+# isn't documented anywhere obvious). Installing it here, matching the
+# image tag's version exactly, is safe and does not re-download browsers:
+# only the `playwright install` CLI command does that, and we never run it.
+RUN pip install --no-cache-dir playwright==1.61.0
+
+# Non-root, unprivileged application user — consistent with the main
+# Dockerfile. Chromium's browsers were downloaded as root while building
+# the base image, so the new user needs read access to them.
+RUN groupadd --system ragcrawl \
+    && useradd --system --gid ragcrawl --create-home --home-dir /home/ragcrawl ragcrawl \
+    && chown -R ragcrawl:ragcrawl /ms-playwright
+
+WORKDIR /app
+COPY --chown=ragcrawl:ragcrawl scripts/playwright_smoke.py scripts/playwright_smoke_fixture.html ./scripts/
+
+USER ragcrawl
+
+CMD ["python", "scripts/playwright_smoke.py"]

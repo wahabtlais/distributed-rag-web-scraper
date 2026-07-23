@@ -32,5 +32,4 @@ docs/media/
 .git
 .gitignore
 .dockerignore
-README.md
 LICENSE
