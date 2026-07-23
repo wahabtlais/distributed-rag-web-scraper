@@ -9,43 +9,42 @@
 
 .PHONY: up down logs check test test-unit test-integration test-e2e eval benchmark seed demo types
 
-## --- Infrastructure (Task 1.6 / 1.12) -------------------------------------
+## --- Infrastructure ---------------------------------------------------------
+## Task 1.6 brings up postgres + redis. Task 1.12 adds the remaining seven
+## services (api, scheduler, four worker roles, flower) to the same file —
+## these targets don't change, they just start managing more services.
 
 up:
-	@echo "[PENDING Task 1.6/1.12] docker-compose.yml does not exist yet."
-	@echo "Will become: docker compose up -d"
+	docker compose up -d
 
 down:
-	@echo "[PENDING Task 1.6/1.12] docker-compose.yml does not exist yet."
-	@echo "Will become: docker compose down"
+	docker compose down
 
 logs:
-	@echo "[PENDING Task 1.6/1.12] docker-compose.yml does not exist yet."
-	@echo "Will become: docker compose logs -f"
+	docker compose logs -f
 
 ## --- Quality gate -----------------------------------------------------------
-## Ruff is configured (Task 0.2) and runs for real. mypy and pytest are
-## configured but their tools/tests are not installed/written yet in this
-## repo (no venv-setup task has run; tests/ is empty) — those steps are
-## placeholders until Phase 1 (dependency install) and Phase 1+ (first tests).
+## Ruff, mypy and pytest are all installed and wired for real as of Task 1.1-1.5
+## (Phase 1's dependency install and first tests). test-integration still
+## requires Postgres + Redis, which land in Task 1.6/1.12.
 
 check:
 	ruff check .
 	ruff format --check .
-	@echo "[PENDING dependency install, Phase 1] mypy ragcrawl"
-	@echo "[PENDING first tests, Phase 1+] pytest -m \"unit or integration\""
+	mypy ragcrawl
+	pytest -m unit
 
-## --- Tests (Phase 1+ writes the first tests; Task 9.1 adds the fixture site)
+## --- Tests (Task 9.1 adds the e2e fixture site)
 
 test:
-	@echo "[PENDING Phase 1+] No tests exist yet. Will become: pytest"
+	pytest
 
 test-unit:
-	@echo "[PENDING Phase 1+] No unit tests exist yet. Will become: pytest -m unit"
+	pytest -m unit
 
 test-integration:
-	@echo "[PENDING Phase 1+, Task 1.6] Requires a running Postgres + Redis."
-	@echo "Will become: pytest -m integration"
+	@echo "[Requires a running Postgres + Redis — see docs/RUNBOOK.md, Task 1.6/1.12 for Compose]"
+	pytest -m integration
 
 test-e2e:
 	@echo "[PENDING Task 9.1] Requires the nginx fixture site."

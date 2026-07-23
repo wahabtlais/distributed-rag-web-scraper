@@ -1,0 +1,25 @@
+<!doctype html>
+<!--
+  Minimal client-rendered fixture for scripts/playwright_smoke.py
+  (IMPLEMENTATION_PLAN.md Task 1.8).
+
+  The nginx fixture site used by later, real render tests doesn't exist
+  until Task 9.1 — this risk spike needs its own tiny, self-contained target
+  page today. The text is deliberately absent from the initial HTML and
+  injected after a delay, so the smoke test genuinely exercises "wait for
+  JS to render," not just "read static markup."
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Playwright smoke fixture</title>
+  </head>
+  <body>
+    <div id="app">Loading…</div>
+    <script>
+      setTimeout(() => {
+        document.getElementById("app").textContent = "Chromium rendered this inside Docker";
+      }, 300);
+    </script>
+  </body>
+</html>

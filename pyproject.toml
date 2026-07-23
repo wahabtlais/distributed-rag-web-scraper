@@ -27,8 +27,9 @@ dependencies = [
     "celery>=5.4,<6",
     # HTTP client
     "httpx",
-    # JS rendering
-    "playwright",
+    # JS rendering — pinned exactly (unlike the rest of this list) because it
+    # must match Dockerfile.playwright's base image tag; see DECISIONS.md.
+    "playwright==1.61.0",
     # HTML / document parsing
     "selectolax",
     "beautifulsoup4",
@@ -46,6 +47,9 @@ dependencies = [
     # Logging / monitoring
     "structlog",
     "flower",
+    "pydantic-settings",
+    "redis",
+    "psycopg[binary]"
 ]
 
 [project.optional-dependencies]
@@ -121,6 +125,13 @@ module = [
     "ragcrawl.indexing.*",
 ]
 strict = true
+
+# celery and kombu ship no py.typed marker / stubs (Task 1.10) — without
+# this, every module importing them fails with import-untyped, unrelated
+# to any real type error in our own code.
+[[tool.mypy.overrides]]
+module = ["celery.*", "kombu.*"]
+ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------
 # pytest
