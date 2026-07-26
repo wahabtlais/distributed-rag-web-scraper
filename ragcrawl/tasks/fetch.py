@@ -208,7 +208,19 @@ def retry_admission(
     """Re-attempts admission for a URL previously denied for a retryable
     reason. ``count_discovered=False`` — the original attempt already
     incremented ``crawl_jobs.discovered`` once for this URL; retrying
-    admission must not count it again."""
+    admission must not count it again.
+
+    Checks ``_job_should_halt`` first, unlike a first admission attempt —
+    a job whose link discovery vastly outpaces its target domain's rate
+    limit (a real gap found live: a single crawl discovered 10,000+ URLs
+    against a domain rate-limited to ~1/sec) can leave thousands of these
+    queued; without this check, cancelling/pausing the job would not stop
+    them from continuing to retry each other for up to `_GATE_MAX_RETRIES`
+    attempts apiece, keeping the shared `q.fetch` queue saturated and
+    starving every other job's real fetches. See docs/DECISIONS.md.
+    """
+    if _job_should_halt(job_id):
+        return
     result = admit_and_enqueue(
         job_id,
         url,

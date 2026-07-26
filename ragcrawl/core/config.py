@@ -18,6 +18,11 @@ Role = Literal[
     "render-worker",
     "process-worker",
     "embed-worker",
+    # `flower` is the monitoring role Task 1.12 added to entrypoint.sh and
+    # docker-compose.yml but never to this Literal — a real crash-loop for
+    # that container (Settings() rejects ROLE=flower at import time). Found
+    # via Task 11.1's live demo; see docs/DECISIONS.md.
+    "flower",
 ]
 LlmProvider = Literal["anthropic", "openai", "ollama"]
 LogFormat = Literal["console", "json"]
@@ -127,6 +132,12 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
+    # OpenRouter (OpenAI-compatible endpoint) — when set, the "openai"
+    # provider talks to this host/key instead of api.openai.com directly,
+    # by explicit user instruction overriding ARCHITECTURE.md §7.12's
+    # three-direct-adapter design (see docs/DECISIONS.md).
+    openrouter_api_key: str = ""
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
 
 
 @lru_cache

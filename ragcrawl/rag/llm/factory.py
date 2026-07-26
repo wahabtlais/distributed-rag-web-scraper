@@ -17,6 +17,16 @@ def _build_provider(name: str, settings: Settings) -> LLMProvider:
     if name == "anthropic":
         return AnthropicProvider(settings.anthropic_api_key, settings.llm_model)
     if name == "openai":
+        if settings.openrouter_api_key:
+            # OpenRouter is OpenAI-API-compatible — reuses this same adapter
+            # against a different, compatible host instead of introducing a
+            # new provider type (docs/DECISIONS.md, 2026-07-26). Model names
+            # on OpenRouter are vendor-prefixed (e.g. "openai/gpt-4o-mini"),
+            # unlike direct OpenAI's bare "gpt-4o-mini".
+            model = settings.llm_model or "openai/gpt-4o-mini"
+            return OpenAIProvider(
+                settings.openrouter_api_key, model, base_url=settings.openrouter_base_url
+            )
         return OpenAIProvider(settings.openai_api_key, settings.llm_model)
     if name == "ollama":
         return OllamaProvider(settings.ollama_base_url, settings.ollama_model)

@@ -56,6 +56,9 @@ RUN groupadd --system ragcrawl \
 WORKDIR /app
 COPY --chown=ragcrawl:ragcrawl ragcrawl ./ragcrawl
 COPY --chown=ragcrawl:ragcrawl pyproject.toml README.md ./
+# See Dockerfile's matching comment — config/sites.yaml (render recipes)
+# was never copied into any image; render-worker needs it too.
+COPY --chown=ragcrawl:ragcrawl config ./config
 RUN pip install --no-deps .
 COPY --chown=ragcrawl:ragcrawl scripts/playwright_smoke.py scripts/playwright_smoke_fixture.html ./scripts/
 

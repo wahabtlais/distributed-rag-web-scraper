@@ -29,9 +29,19 @@ case "${ROLE:-}" in
 
     scheduler)
         log "role=scheduler -> celery beat (leader-election gated, safe to run x2)"
+        # --schedule points at the non-root user's own home directory, not
+        # the default (CWD, /app) — /app itself is root-owned (only the
+        # files/dirs explicitly COPY --chown'd into it are ragcrawl-owned),
+        # so celery beat's default schedule-file path crash-looped every
+        # single deployed scheduler container with a real, previously
+        # undiscovered `PermissionError: [Errno 13] Permission denied:
+        # 'celerybeat-schedule'` — never caught by tests, which exercise
+        # LeaderElectionScheduler in-process, never through this entrypoint
+        # or as the actual container user. See docs/DECISIONS.md.
         exec celery -A ragcrawl.tasks.app beat \
             --loglevel="${CELERY_LOG_LEVEL:-info}" \
-            --scheduler ragcrawl.tasks.beat.LeaderElectionScheduler
+            --scheduler ragcrawl.tasks.beat.LeaderElectionScheduler \
+            --schedule=/home/ragcrawl/celerybeat-schedule
         ;;
 
     fetch-worker)

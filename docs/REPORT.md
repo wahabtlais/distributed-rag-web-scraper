@@ -59,14 +59,31 @@ below is a real code path, not aspirational):
 
 ## Technology Justifications
 
-Every technology decision in this project — and, just as importantly, the
-alternative that was rejected and why — is recorded in `ARCHITECTURE.md`
-§7, one subsection per decision (e.g. §7.12 for the three-provider LLM
-adapter over a gateway, §7.13 for React+Vite+Tailwind over Next.js/Jinja,
-§7.18 for no Alembic). Not duplicated here to avoid the two documents
-drifting out of sync; `docs/DECISIONS.md` is the companion log for
-*implementation-level* choices the architecture document left open (e.g.
-`pyproject.toml`+setuptools over Poetry, `argparse` over Typer).
+| Layer | Selected | Alternative(s) rejected | Why not |
+|---|---|---|---|
+| Language | Python 3.12 | Node.js/TypeScript, Go, Rust | Node forces an HTTP hop to a Python embedding sidecar or a weaker JS embedding library; Go has no usable local-embedding/boilerplate-extraction ecosystem; Rust has the best runtime but the worst build velocity, which is a stated constraint here. |
+| Backend framework | FastAPI + Uvicorn | Flask, Django REST Framework, Litestar | Flask is sync-by-default (painful for streaming `/ask`) with no built-in validation/OpenAPI; Django REST brings an ORM/admin/migrations sized for a product, not a 9-endpoint service; Litestar is technically excellent but has a smaller ecosystem to debug against under time pressure. |
+| Primary database | PostgreSQL 16 | MongoDB, SQLite, MySQL | MongoDB's schema flexibility is unneeded (JSONB covers it) and Atlas Vector Search is managed-only, breaking offline `docker compose`; SQLite is single-writer, disqualified by multiple worker containers; MySQL has no first-class vector extension and weaker JSON/FTS. |
+| Vector store | pgvector (in Postgres), HNSW + cosine | Qdrant, Chroma, FAISS, Pinecone, Weaviate | Every alternative splits "chunk row" and "vector" into two systems with a dual-write consistency problem pgvector eliminates by keeping both in one transaction; Qdrant is the right call at 50M+ vectors, not at this corpus's scale; FAISS is a library, not a service, incompatible with distributed workers; Pinecone is managed-only, breaking offline reproducibility. |
+| Queue / tasks | Celery 5 on Redis | RQ, Dramatiq, raw RabbitMQ, Kafka, BullMQ | RQ has no `acks_late` equivalent, so a worker crash silently loses the task; raw RabbitMQ means hand-writing retry/backoff/DLQ/scheduling; Kafka is a durable log built for high-throughput streaming, with no native per-message retry or DLQ — the wrong tool for per-message task distribution; BullMQ is Node-only. |
+| Cache / coordination | Redis 7 | Memcached, in-process caching, Postgres advisory locks | Memcached has no Lua scripting, so no atomic token-bucket rate limiting; in-process caching would give each worker its own token bucket, multiplying real request rate against a target site by worker count — an ethics problem, not just a performance one. |
+| HTTP client | httpx (async, HTTP/2, connection pooling) | `requests`, `aiohttp`, `curl_cffi` | `requests` has no async/HTTP2 and is in maintenance mode; `aiohttp` forces async everywhere including Celery tasks where it buys nothing; `curl_cffi`'s entire selling point is TLS-fingerprint impersonation to evade bot detection — directly contrary to this project's own compliance stance, rejected on principle. |
+| JS rendering | Playwright (Chromium only) | Selenium, Puppeteer, Splash, requests-html | Selenium needs a separate WebDriver process and is flaky in containers; Puppeteer is Node-only; Splash is effectively unmaintained; requests-html is abandoned. Rendering is also deliberately an *escalation*, not the default — HTTP-first is ~10-15x faster and ~17x lighter per page than rendering everything. |
+| HTML parsing | selectolax + BeautifulSoup + trafilatura (three tools, three jobs) | BeautifulSoup alone, lxml alone, `readability-lxml`, regex | BeautifulSoup alone is a measurable throughput mistake at scale (selectolax parses ~10x faster for link/selector extraction); lxml alone has an unpleasant API for irregular tables; regex-parsing HTML is a defect, not a technique. |
+| Embedding model | BAAI/bge-small-en-v1.5 (384-dim, local) + cross-encoder reranker | OpenAI `text-embedding-3-small`, `all-MiniLM-L6-v2`, `bge-base`, Cohere Embed | A hosted embedder makes every re-index cost money/latency and requires the grader/reviewer to hold an API key to reproduce results; `all-MiniLM-L6-v2` is the default everyone reaches for, and `bge-small` beats it on MTEB at the same dimensionality; `bge-base`/Cohere are 3x slower or paid for gains invisible at this corpus size. |
+| LLM | Provider adapter (Anthropic/OpenAI/Ollama, chosen by env var) | Hard-coding one provider, Ollama-only, LangChain | Hard-coding one provider creates a single point of failure if a key expires/rate-limits; Ollama-only means a meaningfully weaker 8B model for multi-source synthesis and citation formatting; LangChain's abstraction layer is explicitly rejected as an unjustified dependency for a ~40-line adapter this project can own directly. |
+| Frontend | React 18 + Vite + TypeScript + Tailwind | Next.js, Vue, Svelte, server-rendered Jinja | This is an authenticated internal tool with zero SEO requirement, so SSR buys nothing; Next.js adds a Node server to containerize for no benefit; Jinja templates make the streaming `/ask` view painful and don't match "use a frontend framework." |
+| Containerization | Docker + Compose, one shared image, six roles via `$ROLE` | Kubernetes/k3s, Podman, Nomad, bare processes | Kubernetes would add manifests, a local cluster, an ingress controller, and a service mesh's worth of debugging to solve multi-host scheduling problems a single-host demo doesn't have; Compose already gives health checks, restart-on-crash, and one-command `--scale`. |
+| CI/CD | GitHub Actions (ruff + mypy + pytest w/ Postgres+Redis service containers + docker build) | GitLab CI, CircleCI, Jenkins, pre-commit only | Jenkins needs a server to host and maintain, absurd for this project's scale; pre-commit-only runs locally and doesn't satisfy "runs automatically on every push"; GitLab CI is equivalent in quality but the repo lives on GitHub. |
+| Testing | pytest + respx + a self-generated offline nginx fixture site + Vitest | Mocking the DB, hitting live sites in CI, no tests | Mocking the DB would mock away the exact pgvector/`tsvector` behavior most likely to be wrong; testing against real external sites is flaky, slow, and an ethics problem in CI — the offline fixture site gives fast, deterministic, and ethically clean end-to-end tests instead. |
+| Monitoring | Flower + `/stats` + structlog with trace IDs | Prometheus + Grafana, OpenTelemetry + Jaeger, Datadog | Prometheus + Grafana would add two more containers and a scrape/dashboard config to produce charts `/stats` already produces from data already being stored; distributed tracing across six roles is valuable at 50+ services, not six, where a `trace_id` in logs gets most of the value for a fraction of the effort; Datadog is paid and external. |
+
+Full depth and reasoning for each row above — plus every technology explicitly
+rejected outright (Kubernetes, Kafka, Elasticsearch, a separate vector DB,
+LangChain) — is in `ARCHITECTURE.md` §7. `docs/DECISIONS.md` is the
+companion log for *implementation-level* choices the architecture document
+left open (e.g. `pyproject.toml`+setuptools over Poetry, `argparse` over
+Typer).
 
 ## Distributed Design
 

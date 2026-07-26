@@ -74,6 +74,13 @@ COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
 COPY --chown=ragcrawl:ragcrawl ragcrawl ./ragcrawl
 COPY --chown=ragcrawl:ragcrawl pyproject.toml README.md ./
+# Real deployment gap found via Task 11.1's live demo run: config/sites.yaml
+# (render recipes, Task 2.12; demo_seeds, Task 11.1) was never copied into
+# any image — recipes.py's load_recipes() silently returns "no recipes" on
+# a missing file (by design, not a crash), so this had never surfaced as an
+# error, just quietly meant zero site-specific render recipes ever applied
+# in any deployed container. See docs/DECISIONS.md.
+COPY --chown=ragcrawl:ragcrawl config ./config
 
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
