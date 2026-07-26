@@ -35,7 +35,16 @@ RUN mkdir -p ragcrawl && touch ragcrawl/__init__.py
 # install the pip package (verified by inspection) — pinned to match the
 # image tag's own version exactly; this does not re-download browsers,
 # only the `playwright install` CLI command does that, and it never runs.
-RUN pip install --upgrade pip && pip install . && pip install --no-cache-dir playwright==1.61.0
+#
+# CPU-only torch wheel pre-installed first, same reasoning as the main
+# Dockerfile: plain PyPI `torch` pulls ~2GB of unused NVIDIA CUDA libraries
+# on a GPU-less container; pre-satisfying it here makes the later
+# `pip install .` (pulling torch in transitively via sentence-transformers)
+# skip re-resolving a CUDA build.
+RUN pip install --upgrade pip \
+    && pip install torch --index-url https://download.pytorch.org/whl/cpu \
+    && pip install . \
+    && pip install --no-cache-dir playwright==1.61.0
 
 # Non-root, unprivileged application user — consistent with the main
 # Dockerfile. Chromium's browsers were downloaded as root while building

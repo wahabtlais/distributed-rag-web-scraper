@@ -90,11 +90,19 @@ services:
     networks:
       - ragcrawl-net
     restart: unless-stopped
+    # 512M, not the ~40MB ARCHITECTURE.md §5 profile estimate: every role's
+    # process imports the same `ragcrawl.tasks.app` module for Celery task
+    # registration (docs/DECISIONS.md, 2026-07-25 tasks/app.py entry), which
+    # bottom-of-file-imports fetch/render/process/index/beat/dlq together —
+    # so even a "just runs beat" scheduler process pulls in
+    # sentence-transformers/torch just to register tasks it never calls.
+    # See the matching fetch-worker entry below for the measured OOM this
+    # caused under real load (Task 10.4).
     deploy:
       resources:
         limits:
           cpus: "0.25"
-          memory: 256M
+          memory: 512M
 
   fetch-worker:
     build:
@@ -111,13 +119,20 @@ services:
     networks:
       - ragcrawl-net
     restart: unless-stopped
-    # ~40MB RAM per ARCHITECTURE.md §5's profile table — gevent, one process,
-    # concurrency lives in greenlets, not OS processes/threads.
+    # 512M, not the ~40MB ARCHITECTURE.md §5 profile estimate (gevent,
+    # concurrency in greenlets not OS processes) — that estimate assumed a
+    # fetch-only process, but every role imports the same
+    # `ragcrawl.tasks.app` module for Celery task registration
+    # (docs/DECISIONS.md, 2026-07-25), pulling in sentence-transformers/
+    # torch even here. Measured directly (Task 10.4's live benchmark,
+    # `docker stats`): a real fetch-worker at concurrency=16 hit 246.7MiB/
+    # 256M (96%) and was OOM-killed mid-run — not a leak, just genuinely
+    # more baseline weight than the estimate assumed.
     deploy:
       resources:
         limits:
           cpus: "0.5"
-          memory: 256M
+          memory: 512M
 
   render-worker:
     build:
@@ -209,11 +224,12 @@ services:
     ports:
       - "127.0.0.1:5555:5555"
     restart: unless-stopped
+    # 512M, same baseline-weight reasoning as scheduler/fetch-worker above.
     deploy:
       resources:
         limits:
           cpus: "0.25"
-          memory: 256M
+          memory: 512M
 
 networks:
   ragcrawl-net:

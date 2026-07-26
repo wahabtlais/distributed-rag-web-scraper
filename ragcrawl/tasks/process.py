@@ -245,9 +245,14 @@ def _admit_and_enqueue_link(
     # imports this module — a top-level import here would be a genuine
     # circular import whenever something imports tasks.fetch *before*
     # tasks.process has already finished loading (e.g. ragcrawl.api.routers.crawl).
-    from ragcrawl.tasks.fetch import admit_and_enqueue
+    from ragcrawl.tasks.fetch import admit_and_enqueue, retry_admission_if_gated
 
-    admit_and_enqueue(job_id, link, depth=depth, discovered_from_page_id=discovered_from_page_id)
+    result = admit_and_enqueue(
+        job_id, link, depth=depth, discovered_from_page_id=discovered_from_page_id
+    )
+    retry_admission_if_gated(
+        job_id, link, result, depth=depth, discovered_from_page_id=discovered_from_page_id
+    )
 
 
 def _enqueue_embed(page_id: str, job_id: str, url: str, validated: ExtractedPage) -> None:

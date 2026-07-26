@@ -45,6 +45,7 @@ def _fake_session_factory(monkeypatch: pytest.MonkeyPatch) -> None:
 def collaborators(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
     mocks = {
         "dedupe": MagicMock(return_value=True),
+        "unmark": MagicMock(return_value=None),
         "robots": MagicMock(return_value=True),
         "breaker": MagicMock(
             return_value=BreakerCheckResult(allowed=True, state=BreakerState.CLOSED)
@@ -52,6 +53,7 @@ def collaborators(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
         "politeness": MagicMock(return_value=AcquireResult(granted=True, wait_seconds=0.0)),
     }
     monkeypatch.setattr(admission.dedupe, "mark_seen", mocks["dedupe"])
+    monkeypatch.setattr(admission.dedupe, "unmark", mocks["unmark"])
     monkeypatch.setattr(admission.robots, "is_allowed", mocks["robots"])
     monkeypatch.setattr(admission.breaker, "check", mocks["breaker"])
     monkeypatch.setattr(admission.politeness, "try_acquire", mocks["politeness"])
@@ -102,6 +104,9 @@ def test_breaker_open_short_circuits_before_rate_limit(collaborators: dict[str, 
     assert result.outcome == AdmissionOutcome.BREAKER_OPEN
     assert result.retry_after == 42.0
     collaborators["politeness"].assert_not_called()
+    # Retryable outcome — dedupe's mark must be undone so a later retry of
+    # this same URL doesn't get rejected as a duplicate of itself.
+    collaborators["unmark"].assert_called_once()
 
 
 def test_rate_limited_when_token_bucket_denies(collaborators: dict[str, MagicMock]) -> None:
@@ -111,6 +116,18 @@ def test_rate_limited_when_token_bucket_denies(collaborators: dict[str, MagicMoc
 
     assert result.outcome == AdmissionOutcome.RATE_LIMITED
     assert result.retry_after == 3.5
+    collaborators["unmark"].assert_called_once()
+
+
+def test_admitted_and_duplicate_never_unmark(collaborators: dict[str, MagicMock]) -> None:
+    """Only the two retryable outcomes (BREAKER_OPEN/RATE_LIMITED) unmark —
+    a real ADMITTED or DUPLICATE result has no reason to undo dedupe."""
+    admission.admit(URL, JOB_ID)
+    collaborators["unmark"].assert_not_called()
+
+    collaborators["dedupe"].return_value = False
+    admission.admit(URL, JOB_ID)
+    collaborators["unmark"].assert_not_called()
 
 
 def test_invalid_url_short_circuits_before_every_collaborator(
