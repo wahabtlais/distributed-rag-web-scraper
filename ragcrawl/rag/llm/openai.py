@@ -10,8 +10,8 @@ _DEFAULT_MODEL = "gpt-4o-mini"
 
 
 class OpenAIProvider:
-    def __init__(self, api_key: str, model: str = "") -> None:
-        self._client = openai.AsyncOpenAI(api_key=api_key)
+    def __init__(self, api_key: str, model: str = "", *, base_url: str | None = None) -> None:
+        self._client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
         self._model = model or _DEFAULT_MODEL
 
     async def complete(self, messages: list[Message], **opts: object) -> CompletionResult:

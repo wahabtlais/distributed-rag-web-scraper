@@ -126,7 +126,15 @@ def run_benchmark(
         session.commit()
 
     start = time.monotonic()
-    admit_seed_urls(str(job_id), seed_urls)
+    # .delay(), not a direct call: admission does real I/O (robots.txt
+    # fetches against `domains`, which for synthetic runs are
+    # `host.docker.internal` URLs) that must run inside a worker
+    # container, matching how `POST /crawl` dispatches this same task
+    # (ragcrawl/api/routers/crawl.py). A direct call previously ran
+    # admission on this CLI's own host process instead, where
+    # `host.docker.internal` doesn't resolve at all (Task 10.4 finding —
+    # see docs/DECISIONS.md).
+    admit_seed_urls.delay(str(job_id), seed_urls)
 
     deadline = start + timeout_seconds
     while time.monotonic() < deadline:

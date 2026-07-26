@@ -201,9 +201,13 @@ asyncio_mode = "auto"
 source = ["ragcrawl"]
 
 [tool.coverage.report]
-# IMPLEMENTATION_PLAN.md Task 9.5: >=40% overall. frontier/, versioning/,
-# and indexing/ each have their own, higher (>=60%) bar — checked
-# separately in CI via `coverage report --include=... --fail-under=60`
-# (a single global fail_under can't express a per-package minimum), not
-# here.
-fail_under = 40
+# IMPLEMENTATION_PLAN.md Task 9.5 sets a *floor* of >=40% overall (>=60%
+# for frontier/versioning/indexing) — this is meant to be tightened once
+# real coverage is measured, not left at the floor forever (a gate that
+# only fails when coverage drops 45 points below the actual baseline
+# protects nothing). Set from the real, measured full unit+integration
+# run (2026-07-26): 85% overall, 95%/100%/93% for frontier/versioning/
+# indexing — see the matching entry in docs/DECISIONS.md. A few points of
+# headroom below the measured number, not the number itself, so a single
+# legitimately-hard-to-cover new branch doesn't fail CI outright.
+fail_under = 80

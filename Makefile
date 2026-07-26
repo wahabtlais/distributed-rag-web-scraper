@@ -37,9 +37,9 @@ check:
 coverage:
 	coverage run -m pytest -m "unit or integration"
 	coverage report
-	coverage report --include="ragcrawl/frontier/*" --fail-under=60
-	coverage report --include="ragcrawl/versioning/*" --fail-under=60
-	coverage report --include="ragcrawl/indexing/*" --fail-under=60
+	coverage report --include="ragcrawl/frontier/*" --fail-under=90
+	coverage report --include="ragcrawl/versioning/*" --fail-under=95
+	coverage report --include="ragcrawl/indexing/*" --fail-under=85
 
 ## --- Tests (Task 9.1 adds the e2e fixture site)
 

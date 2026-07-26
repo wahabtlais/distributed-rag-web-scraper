@@ -48,7 +48,7 @@ from ragcrawl.fetcher.http import FetchResult
 from ragcrawl.fetcher.http import fetch as http_fetch
 from ragcrawl.fetcher.recipes import match_recipe
 from ragcrawl.frontier import breaker, politeness
-from ragcrawl.frontier.admission import admit, increment_counter
+from ragcrawl.frontier.admission import AdmissionResult, admit, increment_counter
 from ragcrawl.tasks.app import app
 from ragcrawl.tasks.dlq import DeadLetterTask
 from ragcrawl.versioning.change import ChangeDecision, check_raw_hash
@@ -169,20 +169,94 @@ def admit_seed_urls(job_id: str, seed_urls: list[str]) -> None:
     seed list off here.
     """
     for url in seed_urls:
-        admit_and_enqueue(job_id, url, depth=0, discovered_from_page_id=None)
+        result = admit_and_enqueue(job_id, url, depth=0, discovered_from_page_id=None)
+        retry_admission_if_gated(job_id, url, result, depth=0, discovered_from_page_id=None)
+
+
+def retry_admission_if_gated(
+    job_id: str,
+    url: str,
+    result: AdmissionResult,
+    *,
+    depth: int,
+    discovered_from_page_id: str | None,
+) -> None:
+    """Schedules a retry for a RATE_LIMITED/BREAKER_OPEN admission outcome
+    instead of letting the URL be silently and permanently dropped.
+
+    A real bug found via Task 10.4's live benchmark: submitting many seed
+    URLs (or, in normal crawling, many discovered links —
+    ``ragcrawl.tasks.process._admit_and_enqueue_link`` calls this too) for
+    the same domain faster than its rate-limit bucket refills used to lose
+    every URL past the domain's burst capacity forever — never fetched,
+    never marked failed, never dead-lettered (docs/DECISIONS.md, 2026-07-26).
+    """
+    if result.outcome in (AdmissionOutcome.RATE_LIMITED, AdmissionOutcome.BREAKER_OPEN):
+        retry_admission.apply_async(
+            args=[job_id, url],
+            kwargs={"depth": depth, "discovered_from_page_id": discovered_from_page_id},
+            countdown=result.retry_after if result.retry_after is not None else 1.0,
+        )
+
+
+@app.task(  # type: ignore[untyped-decorator]
+    bind=True, name="ragcrawl.tasks.fetch.retry_admission", max_retries=_GATE_MAX_RETRIES
+)
+def retry_admission(
+    self: Any, job_id: str, url: str, *, depth: int, discovered_from_page_id: str | None
+) -> None:
+    """Re-attempts admission for a URL previously denied for a retryable
+    reason. ``count_discovered=False`` — the original attempt already
+    incremented ``crawl_jobs.discovered`` once for this URL; retrying
+    admission must not count it again.
+
+    Checks ``_job_should_halt`` first, unlike a first admission attempt —
+    a job whose link discovery vastly outpaces its target domain's rate
+    limit (a real gap found live: a single crawl discovered 10,000+ URLs
+    against a domain rate-limited to ~1/sec) can leave thousands of these
+    queued; without this check, cancelling/pausing the job would not stop
+    them from continuing to retry each other for up to `_GATE_MAX_RETRIES`
+    attempts apiece, keeping the shared `q.fetch` queue saturated and
+    starving every other job's real fetches. See docs/DECISIONS.md.
+    """
+    if _job_should_halt(job_id):
+        return
+    result = admit_and_enqueue(
+        job_id,
+        url,
+        depth=depth,
+        discovered_from_page_id=discovered_from_page_id,
+        count_discovered=False,
+    )
+    if result.outcome in (AdmissionOutcome.RATE_LIMITED, AdmissionOutcome.BREAKER_OPEN):
+        raise self.retry(countdown=result.retry_after if result.retry_after is not None else 1.0)
 
 
 def admit_and_enqueue(
-    job_id: str, url: str, *, depth: int, discovered_from_page_id: str | None
-) -> None:
+    job_id: str,
+    url: str,
+    *,
+    depth: int,
+    discovered_from_page_id: str | None,
+    count_discovered: bool = True,
+) -> AdmissionResult:
     """The one place a URL is admitted and turned into a ``Page`` row —
     reused by seed admission now and by Phase 3's link discovery later,
     so there is exactly one implementation of "admit, then create, then
     enqueue" in the codebase.
+
+    Tries admission exactly once and returns the outcome — never retries
+    itself; callers that want a RATE_LIMITED/BREAKER_OPEN outcome retried
+    call ``retry_admission_if_gated`` with the result. ``count_discovered``
+    is False only when called from ``retry_admission``, so a retried URL
+    isn't counted as freshly "discovered" a second time.
     """
+    if count_discovered:
+        increment_counter(uuid.UUID(job_id), "discovered")
+
     result = admit(url, uuid.UUID(job_id))
     if result.outcome is not AdmissionOutcome.ADMITTED:
-        return
+        return result
 
     # ADMITTED guarantees both are set.
     assert result.canonical_url is not None
@@ -218,6 +292,7 @@ def admit_and_enqueue(
         {"page_id": str(page_id), "url": result.canonical_url, "job_id": job_id},
         priority=priority,
     )
+    return result
 
 
 def _ensure_domain(host: str) -> None:

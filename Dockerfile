@@ -39,7 +39,16 @@ WORKDIR /build
 # single stub file is enough at this point.
 COPY pyproject.toml README.md ./
 RUN mkdir -p ragcrawl && touch ragcrawl/__init__.py
-RUN pip install --upgrade pip && pip install .
+# CPU-only torch wheel, installed before the rest of the dependency set:
+# plain PyPI `torch` bundles ~2GB of NVIDIA CUDA libraries (cuBLAS, cuFFT,
+# triton, ...) that a GPU-less container (ARCHITECTURE.md's resource
+# profiles have no GPU anywhere) never uses. Pre-satisfying `torch` here
+# means the later `pip install .` (which pulls it in transitively via
+# sentence-transformers) finds it already installed and skips re-resolving
+# a CUDA build.
+RUN pip install --upgrade pip \
+    && pip install torch --index-url https://download.pytorch.org/whl/cpu \
+    && pip install .
 
 # Now install the real package (fast: dependencies are already satisfied,
 # this only registers the actual source as importable).
@@ -65,6 +74,13 @@ COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
 COPY --chown=ragcrawl:ragcrawl ragcrawl ./ragcrawl
 COPY --chown=ragcrawl:ragcrawl pyproject.toml README.md ./
+# Real deployment gap found via Task 11.1's live demo run: config/sites.yaml
+# (render recipes, Task 2.12; demo_seeds, Task 11.1) was never copied into
+# any image — recipes.py's load_recipes() silently returns "no recipes" on
+# a missing file (by design, not a crash), so this had never surfaced as an
+# error, just quietly meant zero site-specific render recipes ever applied
+# in any deployed container. See docs/DECISIONS.md.
+COPY --chown=ragcrawl:ragcrawl config ./config
 
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh

@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from ragcrawl.core.config import get_settings
 from ragcrawl.core.db import build_engine, build_session_factory
 from ragcrawl.extract.schema import ExtractedPage
-from ragcrawl.indexing.pipeline import index_page_version
 from ragcrawl.tasks.app import app
 from ragcrawl.tasks.dlq import DeadLetterTask
 
@@ -31,6 +30,16 @@ def _session_factory() -> sessionmaker[Session]:
 def index_version(
     self: DeadLetterTask, page_id: str, job_id: str, url: str, extracted_page: dict[str, Any]
 ) -> None:
+    # Imported here, not at module level: `ragcrawl.indexing.pipeline` pulls
+    # in `sentence-transformers`/`torch` via `indexing.embedder` — every
+    # role's process imports this module just for Celery task registration
+    # (`tasks/app.py`'s bottom-of-file import block), but only embed-worker
+    # ever actually executes this function body. A module-level import made
+    # every role pay ~500MB baseline for a dependency only one role needs;
+    # confirmed OOM-killing fetch-worker in practice (docs/DECISIONS.md,
+    # 2026-07-26, Task 10.4).
+    from ragcrawl.indexing.pipeline import index_page_version
+
     validated = ExtractedPage.model_validate(extracted_page)
     with _session_factory()() as session:
         index_page_version(session, uuid.UUID(page_id), validated)

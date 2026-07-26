@@ -50,7 +50,6 @@ def admit(url: str, job_id: uuid.UUID, *, base: str | None = None) -> AdmissionR
 
     hash_ = url_hash(canonical)
     host = urlsplit(canonical).netloc
-    increment_counter(job_id, "discovered")
 
     if not dedupe.mark_seen(str(job_id), hash_):
         return AdmissionResult(
@@ -65,6 +64,10 @@ def admit(url: str, job_id: uuid.UUID, *, base: str | None = None) -> AdmissionR
 
     breaker_result = breaker.check(host)
     if not breaker_result.allowed:
+        # Retryable, unlike DUPLICATE/ROBOTS_DENIED/INVALID_URL — unmark so
+        # a later retry of this same URL passes dedupe fresh instead of
+        # being rejected as a duplicate of its own earlier attempt.
+        dedupe.unmark(str(job_id), hash_)
         return AdmissionResult(
             outcome=AdmissionOutcome.BREAKER_OPEN,
             canonical_url=canonical,
@@ -74,6 +77,7 @@ def admit(url: str, job_id: uuid.UUID, *, base: str | None = None) -> AdmissionR
 
     acquire_result = politeness.try_acquire(host)
     if not acquire_result.granted:
+        dedupe.unmark(str(job_id), hash_)  # retryable — see BREAKER_OPEN above
         return AdmissionResult(
             outcome=AdmissionOutcome.RATE_LIMITED,
             canonical_url=canonical,

@@ -114,7 +114,15 @@ def test_full_entity_graph_round_trips(session_factory: sessionmaker[Session]) -
             error_message="timeout",
         )
         qa_trace = QaTrace(id=uuid.uuid4(), query="What is example.test?")
-        eval_run = EvalRun(id=uuid.uuid4(), golden_set_version="v1")
+        eval_run = EvalRun(
+            id=uuid.uuid4(),
+            golden_set_version="v1",
+            recall_at_5=0.9,
+            mrr=0.8,
+            hit_rate=0.9,
+            mean_latency_ms=120.0,
+            config={"mode": "hybrid", "k": 5, "reranker_enabled": True},
+        )
 
         session.add_all([document, chunk, dead_letter, qa_trace, eval_run])
         session.commit()

@@ -80,14 +80,14 @@ jobs:
           path: coverage.xml
           retention-days: 14
 
-      - name: coverage gate — frontier/ (>=60%)
-        run: coverage report --include="ragcrawl/frontier/*" --fail-under=60
+      - name: coverage gate — frontier/ (>=90%)
+        run: coverage report --include="ragcrawl/frontier/*" --fail-under=90
 
-      - name: coverage gate — versioning/ (>=60%)
-        run: coverage report --include="ragcrawl/versioning/*" --fail-under=60
+      - name: coverage gate — versioning/ (>=95%)
+        run: coverage report --include="ragcrawl/versioning/*" --fail-under=95
 
-      - name: coverage gate — indexing/ (>=60%)
-        run: coverage report --include="ragcrawl/indexing/*" --fail-under=60
+      - name: coverage gate — indexing/ (>=85%)
+        run: coverage report --include="ragcrawl/indexing/*" --fail-under=85
 
       - name: docker build (main image)
         run: docker build -t ragcrawl:ci .
