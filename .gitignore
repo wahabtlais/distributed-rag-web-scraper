@@ -57,6 +57,10 @@ pnpm-debug.log*
 # --- Frontend build output ---
 frontend/dist/
 frontend/build/
+frontend/openapi.json
+
+# --- Generated E2E fixture site (tests/fixtures/generate_site.py regenerates) ---
+tests/fixtures/site/
 
 # --- Playwright ---
 test-results/

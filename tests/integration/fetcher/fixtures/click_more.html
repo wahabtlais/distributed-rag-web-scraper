@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  "Load more" fixture for tests/integration/fetcher/test_recipes.py (Task
+  2.12). Starts with 5 items; each click on button.load-more appends 5
+  more, up to 20, then the button hides itself.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Click-more fixture</title>
+  </head>
+  <body>
+    <div id="list"></div>
+    <button class="load-more">Load more</button>
+    <script>
+      const MAX_ITEMS = 20;
+      const PAGE_SIZE = 5;
+      const list = document.getElementById("list");
+      const button = document.querySelector("button.load-more");
+
+      function appendItems() {
+        const current = list.children.length;
+        const toAdd = Math.min(PAGE_SIZE, MAX_ITEMS - current);
+        for (let i = 0; i < toAdd; i++) {
+          const div = document.createElement("div");
+          div.textContent = "item " + (current + i + 1);
+          list.appendChild(div);
+        }
+        if (list.children.length >= MAX_ITEMS) {
+          button.style.display = "none";
+        }
+      }
+
+      appendItems();
+      button.addEventListener("click", appendItems);
+    </script>
+  </body>
+</html>

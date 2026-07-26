@@ -14,6 +14,13 @@ pytestmark = pytest.mark.integration
 
 
 def test_bootstrap_is_idempotent_and_creates_vector_and_fts_indexes(settings: Settings) -> None:
+    # Deliberately does not drop_all in teardown: this opens its own throwaway
+    # Engine, but bootstrap_schema/drop_all are DDL against the real, shared
+    # Postgres database, not scoped to this Engine object — dropping it here
+    # would wipe the schema every other test in the session relies on
+    # (tests/conftest.py's _session_engine bootstraps once and never
+    # recreates it). Confirmed directly: this drop_all wiped crawl_jobs and
+    # every other table for every test that ran afterward in a full-suite run.
     engine = build_engine(settings)
     try:
         bootstrap_schema(engine)
@@ -26,5 +33,4 @@ def test_bootstrap_is_idempotent_and_creates_vector_and_fts_indexes(settings: Se
         assert "ix_chunks_embedding_hnsw" in chunk_indexes
         assert "ix_chunks_tsv_gin" in chunk_indexes
     finally:
-        Base.metadata.drop_all(engine)
         engine.dispose()

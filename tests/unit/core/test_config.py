@@ -10,12 +10,21 @@ pytestmark = pytest.mark.unit
 
 def test_defaults_load_with_only_the_required_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("API_KEY", "test-key")
+    # This test asserts *default* values, so it must not depend on the
+    # ambient shell/CI environment happening to leave these unset — a host
+    # running integration tests with DATABASE_URL/REDIS_URL exported (the
+    # documented 127.0.0.1 convention, docs/RUNBOOK.md) would otherwise
+    # make this test fail for a reason that has nothing to do with a real
+    # regression. Confirmed: this exact failure mode was hit repeatedly
+    # this session and would also reproduce in CI (docs/DECISIONS.md).
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("REDIS_URL", raising=False)
 
     settings = Settings(_env_file=None)
 
     assert settings.role == "api"
     assert settings.database_url.startswith("postgresql+psycopg://")
-    assert settings.redis_url == "redis://localhost:6379/0"
+    assert settings.redis_url == "redis://127.0.0.1:6379/0"
     assert settings.embedding_model_name == "BAAI/bge-small-en-v1.5"
     assert settings.embedding_dim == 384
     assert settings.reranker_enabled is True

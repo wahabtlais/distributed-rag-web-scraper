@@ -1,0 +1,60 @@
+%% Architecture diagram — component topology (IMPLEMENTATION_PLAN.md Task
+%% 11.4, ARCHITECTURE.md §4). Matches the implemented system: one Python
+%% package/image, role selected by $ROLE at the entrypoint (docker-compose.yml).
+graph TB
+    subgraph Client["Client"]
+        FE["Frontend (React + Vite + TS)<br/>Ask / Search / Crawls"]
+        Ops["Operator<br/>curl / Flower UI"]
+    end
+
+    subgraph API["api container"]
+        FastAPI["FastAPI app<br/>/crawl /pages /search /ask /summarize<br/>/stats /dlq /domains /health /ready"]
+    end
+
+    subgraph Workers["Worker containers (one image, six roles via $ROLE)"]
+        Scheduler["scheduler<br/>Celery beat: recrawl planner, stats rollup, DLQ sweeper, leader election"]
+        FetchW["fetch-worker (scalable)<br/>admission, HTTP fetch, escalation decision"]
+        RenderW["render-worker (scalable)<br/>Playwright/Chromium render pass"]
+        ProcessW["process-worker (scalable)<br/>extract, version, link discovery"]
+        EmbedW["embed-worker (scalable)<br/>chunk, embed, upsert"]
+    end
+
+    Flower["Flower<br/>queue/worker monitoring UI"]
+
+    subgraph Data["Data plane"]
+        PG[("PostgreSQL 16 + pgvector<br/>domains, crawl_jobs, pages, page_versions,<br/>chunks, documents, dead_letters, qa_traces,<br/>eval_runs, stats_rollup")]
+        Redis[("Redis 7<br/>Celery broker, rate-limit token buckets,<br/>dedupe sets, circuit breaker state,<br/>scheduler leader lock")]
+    end
+
+    LLM["LLM providers<br/>Anthropic / OpenAI / Ollama<br/>(adapter Protocol, fallback chain)"]
+    Target["Crawl target<br/>(local fixture site by default —<br/>real external sites if configured)"]
+
+    FE -->|HTTPS| FastAPI
+    Ops -->|HTTPS| FastAPI
+    Ops -->|HTTP| Flower
+
+    FastAPI -->|SQL| PG
+    FastAPI -->|dispatch tasks, read stats| Redis
+    FastAPI -->|hybrid retrieval| PG
+    FastAPI -->|generate + cite| LLM
+
+    Scheduler -->|dispatch on schedule| Redis
+    Scheduler -->|SQL| PG
+
+    FetchW -->|consume q.fetch| Redis
+    FetchW -->|admit, record page| PG
+    FetchW -->|HTTP GET, conditional| Target
+    FetchW -->|escalate| RenderW
+
+    RenderW -->|consume q.render| Redis
+    RenderW -->|render| Target
+    RenderW -->|hand off HTML| ProcessW
+
+    ProcessW -->|consume q.process| Redis
+    ProcessW -->|write page_versions| PG
+    ProcessW -->|discovered links| FetchW
+
+    EmbedW -->|consume q.embed| Redis
+    EmbedW -->|write chunks + vectors| PG
+
+    Flower -->|inspect| Redis

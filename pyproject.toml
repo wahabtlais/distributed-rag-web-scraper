@@ -25,8 +25,13 @@ dependencies = [
     "pgvector",
     # Task queue
     "celery>=5.4,<6",
-    # HTTP client
-    "httpx",
+    # gevent pool for fetch-worker (ARCHITECTURE.md §10.5: network-wait-bound,
+    # high concurrency via greenlets, not processes) — entrypoint.sh's
+    # `--pool=gevent` requires this to actually be installed (Task 1.12 finding).
+    "gevent",
+    # HTTP client — [http2] pulls in `h2`; Task 2.7 requires HTTP/2 support,
+    # which httpx only provides through this extra, not as a base install.
+    "httpx[http2]",
     # JS rendering — pinned exactly (unlike the rest of this list) because it
     # must match Dockerfile.playwright's base image tag; see DECISIONS.md.
     "playwright==1.61.0",
@@ -36,6 +41,9 @@ dependencies = [
     "lxml",
     "trafilatura",
     "pypdf",
+    # Language detection when a page declares none (Task 3.4) — pure-Python,
+    # bundled n-gram profiles, no model download.
+    "langdetect",
     # Embeddings + reranker (sentence-transformers serves both bge-small and the
     # ms-marco cross-encoder reranker)
     "sentence-transformers",
@@ -49,7 +57,10 @@ dependencies = [
     "flower",
     "pydantic-settings",
     "redis",
-    "psycopg[binary]"
+    "psycopg[binary]",
+    # Render recipe config (Task 2.12) — installed transitively via other
+    # deps already, but a direct dependency shouldn't rely on that.
+    "pyyaml",
 ]
 
 [project.optional-dependencies]
@@ -62,6 +73,10 @@ dev = [
     "respx",
     "factory-boy",
     "coverage[toml]",
+    # Container control for tests/chaos/ (Task 2.17: SIGKILL a real
+    # fetch-worker container mid-crawl) — test-only, not an app dependency.
+    "docker",
+    "types-PyYAML",
 ]
 
 [tool.setuptools.packages.find]
@@ -102,6 +117,32 @@ known-first-party = ["ragcrawl"]
 "ragcrawl/cli/**" = ["TID251"]
 "tests/**" = ["TID251"]
 "scripts/**" = ["TID251"]
+# Embedded HTML/PDF fixture content, not real code — long lines inside
+# triple-quoted string literals aren't a readability problem worth wrapping.
+"tests/fixtures/generate_site.py" = ["E501"]
+# frontier/ submodules import each other (e.g. politeness.py -> robots.py;
+# Task 2.6's admission.py will import canonical/dedupe/robots/breaker/
+# politeness together) — the banned-api rule above is about *other*
+# domain packages or tasks/api/cli reaching into frontier/, not frontier/
+# needing internal cohesion. Other domain packages will likely need the
+# same entry once they grow internal cross-imports.
+"ragcrawl/frontier/**" = ["TID251"]
+# fetcher/ imports frontier/ (canonical + robots, to re-check a redirect's
+# final URL — Task 2.7). IMPLEMENTATION_PLAN.md §3.3: "later domain
+# modules import earlier ones" (its own example: versioning -> extract);
+# frontier is the earliest domain module in the pipeline, so every later
+# one (fetcher, extract, versioning, indexing, rag) is expected to import
+# it as needed — this entry is added now because fetcher/ is the first to.
+"ragcrawl/fetcher/**" = ["TID251"]
+# extract/ imports frontier/ (canonical, for link discovery — Task 3.6).
+"ragcrawl/extract/**" = ["TID251"]
+# versioning/ submodules import each other (writer.py -> diffing.py — Task 4.3).
+"ragcrawl/versioning/**" = ["TID251"]
+# indexing/ submodules import each other (diffing.py -> embedder.py — Task 5.3).
+"ragcrawl/indexing/**" = ["TID251"]
+# rag/ submodules import each other extensively (engine.py orchestrates
+# retrieval/diversity/rerank/context/prompts/citations/llm — Task 6.8).
+"ragcrawl/rag/**" = ["TID251"]
 
 # ---------------------------------------------------------------------------
 # mypy
@@ -123,6 +164,7 @@ module = [
     "ragcrawl.frontier.*",
     "ragcrawl.versioning.*",
     "ragcrawl.indexing.*",
+    "ragcrawl.rag.*",
 ]
 strict = true
 
@@ -131,6 +173,12 @@ strict = true
 # to any real type error in our own code.
 [[tool.mypy.overrides]]
 module = ["celery.*", "kombu.*"]
+ignore_missing_imports = true
+
+# langdetect ships no py.typed marker and no stub package exists on PyPI
+# (Task 3.4).
+[[tool.mypy.overrides]]
+module = ["langdetect.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------
@@ -153,4 +201,9 @@ asyncio_mode = "auto"
 source = ["ragcrawl"]
 
 [tool.coverage.report]
-fail_under = 0
+# IMPLEMENTATION_PLAN.md Task 9.5: >=40% overall. frontier/, versioning/,
+# and indexing/ each have their own, higher (>=60%) bar — checked
+# separately in CI via `coverage report --include=... --fail-under=60`
+# (a single global fail_under can't express a per-package minimum), not
+# here.
+fail_under = 40

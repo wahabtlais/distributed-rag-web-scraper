@@ -1,0 +1,27 @@
+<!doctype html>
+<!--
+  Fixture for tests/integration/fetcher/test_render.py (Task 2.11).
+
+  References one image and one stylesheet so the test can prove resource
+  blocking empirically: a counting HTTP server records every path it
+  actually receives a request for, and the blocked ones must never appear
+  in that log (route.abort() stops the request before it reaches the
+  network at all). The JS-injected text mirrors Task 1.8's smoke fixture,
+  proving this is a real post-JS DOM read, not a static markup read.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Render adapter fixture</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <img src="pixel.png" alt="" />
+    <div id="app">Loading…</div>
+    <script>
+      setTimeout(() => {
+        document.getElementById("app").textContent = "rendered by chromium";
+      }, 50);
+    </script>
+  </body>
+</html>

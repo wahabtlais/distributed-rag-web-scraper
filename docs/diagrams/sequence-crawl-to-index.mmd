@@ -1,0 +1,49 @@
+%% Sequence diagram: crawl -> index (IMPLEMENTATION_PLAN.md Task 11.4,
+%% ARCHITECTURE.md §4.2). One page's happy path from API request to
+%% indexed, retrievable content.
+sequenceDiagram
+    participant Client
+    participant API as FastAPI (api)
+    participant PG as PostgreSQL
+    participant Redis
+    participant FetchW as fetch-worker
+    participant RenderW as render-worker
+    participant ProcessW as process-worker
+    participant EmbedW as embed-worker
+
+    Client->>API: POST /api/v1/crawl {seed_urls, ...}
+    API->>PG: INSERT crawl_jobs (status=queued)
+    API->>FetchW: admit_seed_urls.delay(job_id, seed_urls)
+    API-->>Client: 202 {job_id}
+
+    FetchW->>PG: admit() — canonicalize, dedupe, robots, breaker, rate limit
+    FetchW->>PG: INSERT pages (state=queued)
+    FetchW->>Redis: enqueue fetch_page (q.fetch)
+
+    Redis->>FetchW: fetch_page(page_id, url, job_id)
+    FetchW->>FetchW: conditional HTTP GET
+    alt needs render (recipe / override / heuristic)
+        FetchW->>Redis: enqueue render_page (q.render)
+        Redis->>RenderW: render_page(page_id, url, job_id)
+        RenderW->>RenderW: Playwright: goto, wait, extract post-JS HTML
+        RenderW->>Redis: enqueue process_page (q.process)
+    else no render needed
+        FetchW->>Redis: enqueue process_page (q.process)
+    end
+
+    Redis->>ProcessW: process_page(page_id, raw_html, raw_hash, job_id)
+    ProcessW->>ProcessW: extract (boilerplate, tables, metadata, documents)
+    ProcessW->>PG: check clean_hash vs. current version (Tier 3)
+    alt content genuinely changed
+        ProcessW->>PG: INSERT page_versions (new version, is_active=true)
+        ProcessW->>PG: mark previous version is_active=false
+        ProcessW->>ProcessW: discover_links() -> admit_and_enqueue() per link
+        ProcessW->>Redis: enqueue index_version (q.embed)
+        Redis->>EmbedW: index_version(page_id, version_id, extracted_page)
+        EmbedW->>EmbedW: chunk (structure-aware, token-bounded)
+        EmbedW->>PG: diff chunk hashes vs. previous version's chunks
+        EmbedW->>EmbedW: embed only new/changed chunks (batched call)
+        EmbedW->>PG: UPSERT chunks (vector + tsvector), retire stale chunks
+    else cosmetic-only change
+        ProcessW->>PG: state=unchanged — no new version, no re-embedding
+    end

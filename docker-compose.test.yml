@@ -1,0 +1,23 @@
+# E2E fixture site (IMPLEMENTATION_PLAN.md Task 9.1). Overlay onto the main
+# stack with the `test` profile, e.g.:
+#   python -m tests.fixtures.generate_site
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml --profile test up -d fixture-site
+#
+# `tests/fixtures/site/` (the generated output, not committed — see
+# tests/fixtures/generate_site.py) must exist before this container starts;
+# it's bind-mounted read-only, so regenerating it on the host and hitting
+# `docker compose restart fixture-site` picks up changes immediately —
+# exactly what Task 9.3's incremental-crawl test needs between its two
+# crawls of the same site.
+services:
+  fixture-site:
+    image: nginx:1.27-alpine
+    profiles: ["test"]
+    volumes:
+      - ./tests/fixtures/site:/usr/share/nginx/html:ro
+      - ./tests/fixtures/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - ragcrawl-net
+    ports:
+      - "127.0.0.1:8090:80"
+    restart: unless-stopped

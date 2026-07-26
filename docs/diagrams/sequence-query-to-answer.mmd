@@ -1,0 +1,44 @@
+%% Sequence diagram: query -> cited answer (IMPLEMENTATION_PLAN.md Task
+%% 11.4, ARCHITECTURE.md §4.2/§13). Matches ragcrawl.rag.engine.ask().
+sequenceDiagram
+    participant Client
+    participant API as FastAPI (api)
+    participant Retrieval as ragcrawl.rag.retrieval
+    participant PG as PostgreSQL
+    participant Rerank as ragcrawl.rag.rerank
+    participant Context as ragcrawl.rag.context
+    participant LLM as LLM provider<br/>(Anthropic/OpenAI/Ollama)
+
+    Client->>API: POST /api/v1/ask {query, mode, stream}
+    API->>Retrieval: hybrid_search(query, mode, filters, k)
+    Retrieval->>PG: vector KNN (pgvector) + keyword FTS (tsvector),<br/>fused via Reciprocal Rank Fusion, one SQL statement
+    PG-->>Retrieval: ranked chunks (is_active=true only)
+    Retrieval-->>API: RetrievedChunk[]
+
+    API->>API: apply_diversity_cap() — limit chunks per source page
+    API->>Rerank: rerank(query, chunks)
+    alt reranker available
+        Rerank-->>API: cross-encoder re-scored order
+    else reranker down (degraded)
+        Rerank-->>API: pass-through RRF order (documented degradation)
+    end
+
+    API->>API: _should_refuse()? top score < rag_refusal_score_threshold
+    alt refuse
+        API-->>Client: refused=true, "not enough information", trace_id
+    else answer
+        API->>Context: assemble_context(reranked chunks)
+        Context-->>API: deduped, trimmed context blocks
+        API->>LLM: build_messages(query, context) -> complete()
+        alt primary provider down
+            API->>LLM: fallback provider (documented chain)
+        end
+        alt every provider down (degraded)
+            API-->>Client: degraded=["llm_down_sources_only"], sources without a generated answer
+        else generation succeeds
+            LLM-->>API: completion with inline [n] citation markers
+            API->>API: resolve_citations() -> map [n] to source url/title/version/snippet
+            API->>PG: INSERT qa_traces (query, chunks, answer, citations, latency)
+            API-->>Client: answer + citations[] + trace_id<br/>(streamed as SSE token/citations/done, or one JSON payload)
+        end
+    end
