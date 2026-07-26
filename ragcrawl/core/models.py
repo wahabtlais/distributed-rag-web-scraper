@@ -161,6 +161,10 @@ class Page(Base):
     last_modified: Mapped[str | None] = mapped_column(String)
     http_status: Mapped[int | None] = mapped_column(Integer)
     content_type: Mapped[str | None] = mapped_column(String)
+    # Latency of the most recent fetch attempt — not named in ARCHITECTURE.md
+    # §8's original field list; added for Task 7.6's p50/p95 fetch-latency
+    # stat, which has no other source (see docs/DECISIONS.md).
+    fetch_latency_ms: Mapped[int | None] = mapped_column(Integer)
     current_version_id: Mapped[uuid.UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("page_versions.id", use_alter=True, name="fk_pages_current_version_id"),
@@ -356,6 +360,17 @@ class QaTrace(Base):
 class EvalRun(Base):
     """One golden-set evaluation run, so retrieval quality is a tracked time series
     (ARCHITECTURE.md §8).
+
+    ``refusal_accuracy`` is not in ARCHITECTURE.md's own field list for this
+    table (`id, run_at, golden_set_version, recall_at_5, mrr, hit_rate,
+    mean_latency_ms, config`) — added when Task 10.2 was implemented,
+    because its own acceptance criteria explicitly requires scoring the
+    unanswerable/refusal category on correct-refusal rate, and that number
+    needs a durable home alongside the rest of a run's metrics, not inside
+    `config` (which IMPLEMENTATION_PLAN.md instead describes as holding
+    *inputs* — model, chunk size, k, reranker on/off — not a computed
+    *result*). Nullable since a golden set with zero refusal-category
+    questions has no such rate to report.
     """
 
     __tablename__ = "eval_runs"
@@ -367,8 +382,29 @@ class EvalRun(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     golden_set_version: Mapped[str] = mapped_column(String, nullable=False)
-    recall_at_5: Mapped[float | None] = mapped_column(Float)
-    mrr: Mapped[float | None] = mapped_column(Float)
-    hit_rate: Mapped[float | None] = mapped_column(Float)
-    mean_latency_ms: Mapped[float | None] = mapped_column(Float)
-    config: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    recall_at_5: Mapped[float] = mapped_column(Float, nullable=False)
+    mrr: Mapped[float] = mapped_column(Float, nullable=False)
+    hit_rate: Mapped[float] = mapped_column(Float, nullable=False)
+    refusal_accuracy: Mapped[float | None] = mapped_column(Float)
+    mean_latency_ms: Mapped[float] = mapped_column(Float, nullable=False)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
+class StatsRollup(Base):
+    """Per-minute crawl throughput, materialized by the scheduler
+    (``ragcrawl.tasks.beat.stats_rollup``) so ``GET /stats`` (Task 7.6)
+    reads one small table instead of aggregating millions of rows —
+    ARCHITECTURE.md §7.17's own stated reason for this table existing.
+    Not one of §8's original nine entities; added when Task 7.6 needed a
+    durable home for it (see docs/DECISIONS.md).
+    """
+
+    __tablename__ = "stats_rollup"
+
+    minute_bucket: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    pages_fetched: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    pages_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    versions_created: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    chunks_indexed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    fetch_latency_p50_ms: Mapped[float | None] = mapped_column(Float)
+    fetch_latency_p95_ms: Mapped[float | None] = mapped_column(Float)

@@ -5,6 +5,7 @@ IMPLEMENTATION_PLAN.md Task 1.3 (engines, sessions, ping) and Task 1.5
 §7.18, so this idempotent function is the schema-creation mechanism).
 """
 
+import sys
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 
@@ -21,6 +22,23 @@ from sqlalchemy.orm import Session, sessionmaker
 from ragcrawl.core.config import Settings
 from ragcrawl.core.models import Base
 
+# psycopg's async mode refuses to run on Python's default Windows event
+# loop (ProactorEventLoop) — it requires SelectorEventLoop. This only
+# matters for local dev on Windows: the deployed containers are Linux,
+# where the default policy is already selector-based, so this is a no-op
+# there. Must run before the first event loop is created in the process,
+# hence at import time in the module every async entrypoint imports from.
+# NOTE: this covers callers that create their loop from the policy (e.g.
+# pytest-asyncio) — it does NOT cover uvicorn, which hardcodes
+# ProactorEventLoop as an explicit loop_factory on win32
+# (uvicorn/loops/asyncio.py), bypassing this policy entirely. Running the
+# live API server directly on a Windows host needs a separate workaround;
+# see docs/RUNBOOK.md.
+if sys.platform == "win32":
+    import asyncio
+
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 # pgvector's HNSW index and the tsvector GIN index depend on extensions that
 # must exist before their column types (`vector`) or generated columns
 # (`tsvector`) can be created, so they are created via explicit, idempotent
@@ -31,9 +49,13 @@ _EXTENSION_STATEMENTS = (
     "CREATE EXTENSION IF NOT EXISTS vector",
     "CREATE EXTENSION IF NOT EXISTS pg_trgm",
 )
+_HNSW_INDEX_NAME = "ix_chunks_embedding_hnsw"
+_CREATE_HNSW_INDEX_STATEMENT = (
+    f"CREATE INDEX IF NOT EXISTS {_HNSW_INDEX_NAME} ON chunks "
+    "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"
+)
 _INDEX_STATEMENTS = (
-    "CREATE INDEX IF NOT EXISTS ix_chunks_embedding_hnsw ON chunks "
-    "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)",
+    _CREATE_HNSW_INDEX_STATEMENT,
     "CREATE INDEX IF NOT EXISTS ix_chunks_tsv_gin ON chunks USING gin (tsv)",
 )
 
@@ -132,3 +154,22 @@ def bootstrap_schema(engine: Engine) -> None:
     with engine.begin() as conn:
         for statement in _INDEX_STATEMENTS:
             conn.execute(text(statement))
+
+
+def rebuild_vector_index(engine: Engine) -> None:
+    """Drop and recreate the HNSW index (IMPLEMENTATION_PLAN.md Task 5.5).
+
+    Building HNSW after a bulk load is far cheaper than maintaining it
+    incrementally row-by-row during one (ARCHITECTURE.md §22 risk 3), so
+    the reindex CLI drops this index before a full re-chunk/re-embed pass
+    and calls this function to rebuild it once the bulk load is done.
+    """
+    with engine.begin() as conn:
+        conn.execute(text(f"DROP INDEX IF EXISTS {_HNSW_INDEX_NAME}"))
+        conn.execute(text(_CREATE_HNSW_INDEX_STATEMENT))
+
+
+def drop_vector_index(engine: Engine) -> None:
+    """Drop the HNSW index ahead of a bulk load — paired with ``rebuild_vector_index``."""
+    with engine.begin() as conn:
+        conn.execute(text(f"DROP INDEX IF EXISTS {_HNSW_INDEX_NAME}"))

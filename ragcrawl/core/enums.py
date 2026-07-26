@@ -26,13 +26,20 @@ class BreakerState(StrEnum):
 
 
 class CrawlJobStatus(StrEnum):
-    """``crawl_jobs.status`` (ARCHITECTURE.md §8)."""
+    """``crawl_jobs.status`` (ARCHITECTURE.md §8).
+
+    ``CANCELLED`` is not one of the five values §8 names — added for Task
+    2.15's `POST /crawl/{id}/cancel`, which ARCHITECTURE.md §14 requires
+    ("Job control") without specifying the resulting status value. See
+    docs/DECISIONS.md.
+    """
 
     QUEUED = "queued"
     RUNNING = "running"
     PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class PageState(StrEnum):
@@ -105,3 +112,22 @@ class DeadLetterStatus(StrEnum):
     REQUEUED = "requeued"
     RESOLVED = "resolved"
     IGNORED = "ignored"
+
+
+class AdmissionOutcome(StrEnum):
+    """Outcome of ``ragcrawl.frontier.admission.admit()`` (IMPLEMENTATION_PLAN.md
+    Task 2.6).
+
+    ``INVALID_URL`` is not one of the five outcomes IMPLEMENTATION_PLAN.md
+    names — added because ``canonicalize()`` can raise on a malformed URL,
+    and ``admit()`` is meant to be the *one* place every URL passes
+    through, never letting an exception escape in place of a typed
+    outcome. See docs/DECISIONS.md.
+    """
+
+    ADMITTED = "admitted"
+    DUPLICATE = "duplicate"
+    ROBOTS_DENIED = "robots_denied"
+    BREAKER_OPEN = "breaker_open"
+    RATE_LIMITED = "rate_limited"
+    INVALID_URL = "invalid_url"

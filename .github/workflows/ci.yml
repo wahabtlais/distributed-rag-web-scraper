@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: ragcrawl
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ragcrawl
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ragcrawl -d ragcrawl"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    # GitHub's Linux runners have no IPv6-vs-127.0.0.1 penalty (that issue
+    # is specific to Windows + Docker Desktop's port-forward — see
+    # docs/DECISIONS.md, 2026-07-25) — plain `localhost` is correct and
+    # fast here. Do not "fix" this to 127.0.0.1; there's nothing to fix.
+    env:
+      DATABASE_URL: postgresql+psycopg://ragcrawl:postgres@localhost:5432/ragcrawl
+      REDIS_URL: redis://localhost:6379/0
+      API_KEY: ci-test-key
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: ruff check
+        run: ruff check .
+
+      - name: ruff format --check
+        run: ruff format --check .
+
+      - name: mypy
+        run: mypy ragcrawl
+
+      - name: pytest (unit + integration) with coverage
+        run: coverage run -m pytest -m "unit or integration"
+
+      - name: coverage report
+        run: |
+          coverage report
+          coverage xml
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: coverage.xml
+          retention-days: 14
+
+      - name: coverage gate — frontier/ (>=60%)
+        run: coverage report --include="ragcrawl/frontier/*" --fail-under=60
+
+      - name: coverage gate — versioning/ (>=60%)
+        run: coverage report --include="ragcrawl/versioning/*" --fail-under=60
+
+      - name: coverage gate — indexing/ (>=60%)
+        run: coverage report --include="ragcrawl/indexing/*" --fail-under=60
+
+      - name: docker build (main image)
+        run: docker build -t ragcrawl:ci .
+
+      - name: docker build (render-worker image)
+        run: docker build -t ragcrawl-playwright:ci -f Dockerfile.playwright .
+
+  # E2E and chaos suites are real-infrastructure-heavy (Playwright browser,
+  # a local Ollama install + model pull, the nginx fixture site) — kept off
+  # every push and run on pull_request only, so push CI (quality-gate above)
+  # stays fast. NOT validated against a real GitHub Actions run in this
+  # session (no way to execute a GH-hosted runner from here) — written to
+  # the same standard as the rest of this file, but flagged here rather
+  # than silently presented as verified.
+  e2e-and-chaos:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: ragcrawl
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ragcrawl
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ragcrawl -d ragcrawl"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+psycopg://ragcrawl:postgres@localhost:5432/ragcrawl
+      REDIS_URL: redis://localhost:6379/0
+      API_KEY: ci-test-key
+      OLLAMA_BASE_URL: http://localhost:11434
+      OLLAMA_MODEL: phi:latest # smaller/faster than llama3.1:8b on a CPU-only runner
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Install Playwright browsers
+        run: playwright install --with-deps chromium
+
+      - name: Install Ollama and pull the CI model
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve &
+          for _ in $(seq 1 30); do curl -sf http://localhost:11434/api/tags >/dev/null && break; sleep 1; done
+          ollama pull phi:latest
+
+      - name: Generate and start the fixture site
+        run: |
+          python -m tests.fixtures.generate_site
+          docker compose -f docker-compose.yml -f docker-compose.test.yml --profile test up -d fixture-site
+
+      - name: pytest (e2e)
+        run: pytest -m e2e
+
+      - name: pytest (chaos)
+        run: pytest -m chaos

@@ -76,3 +76,17 @@ def ping() -> str:
     """Round-trip verification task — no domain logic, just proves the
     broker/backend/queue wiring above actually works end to end."""
     return "pong"
+
+
+#! Task module registration. `celery -A ragcrawl.tasks.app worker/beat`
+#! only ever imports *this* module by default — a task decorated in a
+#! module nobody imports is never registered on `app`, and would silently
+#! sit undispatchable in its queue forever. These imports are what make
+#! real `celery worker`/`celery beat` processes (entrypoint.sh) actually
+#! see fetch_page/render_page/etc.; pytest happens to import each task
+#! module directly too, which is why this gap wasn't caught by the test
+#! suite until Task 2.16 needed a real `celery beat` process to exist.
+#! Deliberately at the bottom, after `app` is fully defined — fetch.py and
+#! render.py import `app` back from this module, which would be a
+#! circular import if this block were above their own definitions.
+from ragcrawl.tasks import beat, dlq, fetch, index, process, render  # noqa: E402, F401

@@ -1,7 +1,9 @@
-# Dockerfile.playwright — render-worker risk spike (IMPLEMENTATION_PLAN.md
-# Task 1.8). Today this only runs scripts/playwright_smoke.py; Task 1.12
-# wires this same image into docker-compose.yml as the real render-worker
-# once Phase 2's render logic exists.
+# Dockerfile.playwright — render-worker image (IMPLEMENTATION_PLAN.md Task
+# 1.8's risk spike, extended by Task 1.12 into the real render-worker now
+# that Phase 2's render logic — ragcrawl.tasks.render.render_page — exists).
+# The default CMD still runs the Task 1.8 smoke test; docker-compose.yml's
+# render-worker service overrides `command:` to run the Celery worker
+# instead, so both uses share one image without a second Dockerfile.
 #
 # Based directly on Microsoft's official Playwright Python image so the
 # installed `playwright` pip package and the downloaded browser binaries
@@ -18,12 +20,22 @@ FROM mcr.microsoft.com/playwright/python:v1.61.0-noble
 # launches either browser, so drop all three to keep the image lean.
 RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-* /ms-playwright/ffmpeg-*
 
-# The base image pre-downloads the browser binaries but does NOT install
-# the `playwright` Python package itself (verified by inspection — this
-# isn't documented anywhere obvious). Installing it here, matching the
-# image tag's version exactly, is safe and does not re-download browsers:
-# only the `playwright install` CLI command does that, and we never run it.
-RUN pip install --no-cache-dir playwright==1.61.0
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /build
+COPY pyproject.toml README.md ./
+RUN mkdir -p ragcrawl && touch ragcrawl/__init__.py
+# Installing `ragcrawl` here (not just `playwright`) is what turns this
+# image from a one-off smoke-test container into a real render-worker
+# (Task 1.12): `celery -A ragcrawl.tasks.app worker` needs the whole
+# package importable, not just scripts/. Also installs `playwright`
+# itself — the base image pre-downloads the browser binaries but does NOT
+# install the pip package (verified by inspection) — pinned to match the
+# image tag's own version exactly; this does not re-download browsers,
+# only the `playwright install` CLI command does that, and it never runs.
+RUN pip install --upgrade pip && pip install . && pip install --no-cache-dir playwright==1.61.0
 
 # Non-root, unprivileged application user — consistent with the main
 # Dockerfile. Chromium's browsers were downloaded as root while building
@@ -33,6 +45,9 @@ RUN groupadd --system ragcrawl \
     && chown -R ragcrawl:ragcrawl /ms-playwright
 
 WORKDIR /app
+COPY --chown=ragcrawl:ragcrawl ragcrawl ./ragcrawl
+COPY --chown=ragcrawl:ragcrawl pyproject.toml README.md ./
+RUN pip install --no-deps .
 COPY --chown=ragcrawl:ragcrawl scripts/playwright_smoke.py scripts/playwright_smoke_fixture.html ./scripts/
 
 USER ragcrawl

@@ -1,0 +1,43 @@
+<!doctype html>
+<!--
+  Infinite-scroll fixture for tests/integration/fetcher/test_recipes.py
+  (Task 2.12). Starts with 5 items; each scroll-to-bottom appends 5 more,
+  up to 20, then growth stops — exercising both "keeps scrolling while
+  content grows" and "stops when height stabilizes".
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Infinite scroll fixture</title>
+    <style>
+      .item { height: 400px; border-bottom: 1px solid #ccc; }
+    </style>
+  </head>
+  <body>
+    <div id="list"></div>
+    <script>
+      const MAX_ITEMS = 20;
+      const PAGE_SIZE = 5;
+      const list = document.getElementById("list");
+
+      function appendItems(count) {
+        const current = list.children.length;
+        const toAdd = Math.min(count, MAX_ITEMS - current);
+        for (let i = 0; i < toAdd; i++) {
+          const div = document.createElement("div");
+          div.className = "item";
+          div.textContent = "item " + (current + i + 1);
+          list.appendChild(div);
+        }
+      }
+
+      appendItems(PAGE_SIZE);
+
+      window.addEventListener("scroll", () => {
+        if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 10) {
+          appendItems(PAGE_SIZE);
+        }
+      });
+    </script>
+  </body>
+</html>

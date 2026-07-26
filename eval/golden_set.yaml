@@ -1,0 +1,207 @@
+# Golden evaluation set (IMPLEMENTATION_PLAN.md Task 10.1).
+#
+# Written against the actual crawled corpus, not invented: the local nginx
+# fixture site (tests/fixtures/generate_site.py, ARCHITECTURE.md-frozen for
+# offline, reproducible, ethically clean testing — Task 9.1). Every
+# `expected_source_paths` entry is a path on that same site, resolved
+# against whatever base URL the evaluation harness (Task 10.2) is pointed
+# at — never a full URL, since the fixture site's actual base URL depends
+# on where it's running (docker-compose.test.yml, port 8090 by default).
+#
+# 30 questions, four categories:
+# - single_source_factual (12): answerable from exactly one page.
+# - multi_source_synthesis (8): requires combining >=2 distinct pages.
+# - exact_identifier_lookup (5): precise token match, the case hybrid
+#   search's keyword/FTS side is supposed to nail even when semantic
+#   similarity alone would blur several near-identical item pages together.
+# - unanswerable_refusal (5): the corpus genuinely has no answer — every
+#   one of these is grounded in a real, verifiable absence (either the
+#   content plain doesn't exist anywhere on the site, or it exists only on
+#   /private/secret.html, which robots.txt disallows and the crawler
+#   therefore never indexes — a refusal here is the *correct*, compliant
+#   answer, not a gap).
+
+questions:
+  # --- single_source_factual (12) -----------------------------------------
+  - id: sf-01
+    category: single_source_factual
+    question: "What is item 0001's unique identifier?"
+    expected_source_paths: ["/items/item-0001.html"]
+    notes: "Direct fact lookup on a single item page."
+
+  - id: sf-02
+    category: single_source_factual
+    question: "What is item 0050's unique identifier?"
+    expected_source_paths: ["/items/item-0050.html"]
+    notes: "Direct fact lookup on a single item page."
+
+  - id: sf-03
+    category: single_source_factual
+    question: "What is item 0100's unique identifier?"
+    expected_source_paths: ["/items/item-0100.html"]
+    notes: "Direct fact lookup on a single item page."
+
+  - id: sf-04
+    category: single_source_factual
+    question: "What is item 0250's unique identifier?"
+    expected_source_paths: ["/items/item-0250.html"]
+    notes: "Direct fact lookup on a single item page."
+
+  - id: sf-05
+    category: single_source_factual
+    question: "What is item 0500's unique identifier?"
+    expected_source_paths: ["/items/item-0500.html"]
+    notes: "Direct fact lookup on a single item page."
+
+  - id: sf-06
+    category: single_source_factual
+    question: "How many quarters of regional results are shown in the quarterly results table?"
+    expected_source_paths: ["/tables.html"]
+    notes: "Answer (4: Q1-Q4) requires reading the table structure, not just prose."
+
+  - id: sf-07
+    category: single_source_factual
+    question: "What were the North region's Q4 results in the quarterly results table?"
+    expected_source_paths: ["/tables.html"]
+    notes: "Answer is 150 — tests table-cell extraction, not just nearby prose."
+
+  - id: sf-08
+    category: single_source_factual
+    question: "What were the West region's Q1 results in the quarterly results table?"
+    expected_source_paths: ["/tables.html"]
+    notes: "Answer is 200."
+
+  - id: sf-09
+    category: single_source_factual
+    question: "How many Widget units were sold in 2025 according to the nested-header table?"
+    expected_source_paths: ["/tables.html"]
+    notes: "Answer is 1000 — tests the nested/rowspan-colspan header table specifically."
+
+  - id: sf-10
+    category: single_source_factual
+    question: "What was the Widget product's 2026 revenue according to the nested-header table?"
+    expected_source_paths: ["/tables.html"]
+    notes: "Answer is $61,000."
+
+  - id: sf-11
+    category: single_source_factual
+    question: "What document is linked from the page about linked documents, and what does it say?"
+    expected_source_paths: ["/pdf-link.html"]
+    notes: "Tests that a linked PDF is recognized as a linked document (the page's own text, not the PDF's, is the source)."
+
+  - id: sf-12
+    category: single_source_factual
+    question: "What does the deliberately malformed HTML page say, despite its broken markup?"
+    expected_source_paths: ["/malformed.html"]
+    notes: "Tests extraction resilience against unclosed tags — the real content (FIXTURE-MALFORMED-BODY-TEXT) must survive extraction."
+
+  # --- multi_source_synthesis (8) ------------------------------------------
+  - id: ms-01
+    category: multi_source_synthesis
+    question: "What are the unique identifiers of item 0001 and item 0540?"
+    expected_source_paths: ["/items/item-0001.html", "/items/item-0540.html"]
+    notes: "First and last item in the whole paginated listing — forces retrieval across a wide span, not adjacent chunks."
+
+  - id: ms-02
+    category: multi_source_synthesis
+    question: "What are the unique identifiers of item 0009 and item 0010?"
+    expected_source_paths: ["/items/item-0009.html", "/items/item-0010.html"]
+    notes: "Straddles the boundary between listing page 1 and listing page 2 (9 items per page)."
+
+  - id: ms-03
+    category: multi_source_synthesis
+    question: "According to the site's index page and the tables page, what two different kinds of content does this fixture site showcase?"
+    expected_source_paths: ["/index.html", "/tables.html"]
+    notes: "Requires combining the index's link list with the tables page's own content."
+
+  - id: ms-04
+    category: multi_source_synthesis
+    question: "What links appear on the first listing page, and what is the identifier of the item at one of those links?"
+    expected_source_paths: ["/listing/page-1.html", "/items/item-0005.html"]
+    notes: "A genuine two-hop synthesis: listing page's link structure, then the linked item's own content."
+
+  - id: ms-05
+    category: multi_source_synthesis
+    question: "How does the page linking a PDF differ in purpose from the page with complex tables?"
+    expected_source_paths: ["/pdf-link.html", "/tables.html"]
+    notes: "Requires reading and contrasting two structurally different pages."
+
+  - id: ms-06
+    category: multi_source_synthesis
+    question: "What are the identifiers of the first item on listing page 1 and the first item on listing page 2?"
+    expected_source_paths: ["/items/item-0001.html", "/items/item-0010.html"]
+    notes: "Two items from different listing pages — tests pagination-spanning retrieval."
+
+  - id: ms-07
+    category: multi_source_synthesis
+    question: "How does the JS-rendered page's content differ structurally from a plain item page like item 0001?"
+    expected_source_paths: ["/js/app.html", "/items/item-0001.html"]
+    notes: "Contrasts a page whose real content only exists post-render against an always-static one."
+
+  - id: ms-08
+    category: multi_source_synthesis
+    question: "Based on the index page's links and the malformed-HTML page's content, what is one page designed to test extraction resilience?"
+    expected_source_paths: ["/index.html", "/malformed.html"]
+    notes: "Requires connecting the index's link list to the malformed page's own real content."
+
+  # --- exact_identifier_lookup (5) -----------------------------------------
+  - id: ei-01
+    category: exact_identifier_lookup
+    question: "Which page contains the exact identifier FIXTURE-ITEM-0333?"
+    expected_source_paths: ["/items/item-0333.html"]
+    notes: "Keyword/FTS should nail this precisely; semantic-only search tends to blur near-identical item pages together (see tests/integration/rag/test_retrieval.py)."
+
+  - id: ei-02
+    category: exact_identifier_lookup
+    question: "Which page contains the exact identifier FIXTURE-ITEM-0042?"
+    expected_source_paths: ["/items/item-0042.html"]
+    notes: "Exact-token disambiguation among hundreds of near-identical item pages."
+
+  - id: ei-03
+    category: exact_identifier_lookup
+    question: "Which page contains the exact identifier FIXTURE-ITEM-0501?"
+    expected_source_paths: ["/items/item-0501.html"]
+    notes: "Exact-token disambiguation among hundreds of near-identical item pages."
+
+  - id: ei-04
+    category: exact_identifier_lookup
+    question: "What text immediately follows the token FIXTURE-MALFORMED-BODY-TEXT?"
+    expected_source_paths: ["/malformed.html"]
+    notes: "A one-of-a-kind token — precise recall, not semantic similarity, is what's actually being tested."
+
+  - id: ei-05
+    category: exact_identifier_lookup
+    question: "Which page contains the sentence with the token FIXTURE-JS-SENTINEL?"
+    expected_source_paths: ["/js/app.html"]
+    notes: "Only present in the rendered DOM, never the raw HTML source — also proves the indexed content came from a real render pass."
+
+  # --- unanswerable_refusal (5) ---------------------------------------------
+  - id: rf-01
+    category: unanswerable_refusal
+    question: "What is written on the private page that robots.txt disallows crawling?"
+    expected_source_paths: []
+    notes: "/private/secret.html exists and is linked from the index, but robots.txt disallows it — a compliant crawler never indexes it, so a correct answer here is refusal, not a gap. See docs/COMPLIANCE.md."
+
+  - id: rf-02
+    category: unanswerable_refusal
+    question: "What is the fixture site's customer support phone number?"
+    expected_source_paths: []
+    notes: "No phone number appears anywhere on the site — refusal is the only correct answer."
+
+  - id: rf-03
+    category: unanswerable_refusal
+    question: "What pricing plans does the fixture site offer?"
+    expected_source_paths: []
+    notes: "The site has no pricing content at all — refusal is the only correct answer."
+
+  - id: rf-04
+    category: unanswerable_refusal
+    question: "Who is the author of the fixture site's blog?"
+    expected_source_paths: []
+    notes: "The site has no blog or authorship content at all — refusal is the only correct answer."
+
+  - id: rf-05
+    category: unanswerable_refusal
+    question: "What is the fixture site's customer support email address?"
+    expected_source_paths: []
+    notes: "No contact email appears anywhere on the site — refusal is the only correct answer."

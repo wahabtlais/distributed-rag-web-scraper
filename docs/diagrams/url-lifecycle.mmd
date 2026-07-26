@@ -1,0 +1,41 @@
+%% URL lifecycle flowchart (IMPLEMENTATION_PLAN.md Task 11.4, ARCHITECTURE.md
+%% §4.1). One URL's path from seed/discovery through to indexed content —
+%% matches ragcrawl.frontier.admission + ragcrawl.tasks.fetch/render/process.
+flowchart TD
+    Start(["URL: seed or link discovered<br/>on an already-processed page"]) --> Canon["Canonicalize<br/>(strip tracking params, normalize)"]
+    Canon -->|invalid URL| Invalid(["Rejected: invalid_url"])
+    Canon --> Dedupe{"Already seen?<br/>(Redis dedupe set)"}
+    Dedupe -->|yes| Duplicate(["Skipped: duplicate"])
+    Dedupe -->|no| Robots{"robots.txt allows?<br/>(fail-closed on fetch error)"}
+    Robots -->|no| SkippedRobots(["dead-lettered? no —<br/>crawl_jobs.skipped_robots++<br/>(compliance, not a failure)"])
+    Robots -->|yes| Breaker{"Circuit breaker<br/>open for this host?"}
+    Breaker -->|open| Retry1["Retry later<br/>(breaker cooldown)"]
+    Breaker -->|closed/half-open| RateLimit{"Rate-limit token<br/>available?"}
+    RateLimit -->|no| Retry2["Retry with backoff<br/>(token bucket refill)"]
+    RateLimit -->|yes| Admitted(["Page row created<br/>state=queued"])
+
+    Admitted --> Fetch["fetch_page: conditional HTTP GET<br/>(ETag / If-Modified-Since)"]
+    Fetch -->|304 Not Modified| Unchanged(["state=unchanged<br/>Tier 1 short-circuit — no re-processing"])
+    Fetch -->|4xx/5xx / network error| Classify["Classify failure<br/>(transient / server / throttle / block / permanent)"]
+    Classify -->|retries remain| Retry3["Celery retry with backoff"]
+    Classify -->|retries exhausted| DeadLetter(["Dead-lettered<br/>(dead_letters row, replayable)"])
+    Classify -->|blocking class| TripBreaker["Trip circuit breaker for host"]
+
+    Fetch -->|200 OK| RawHash{"raw_hash changed<br/>vs. current version?<br/>(Tier 2)"}
+    RawHash -->|no, and no render needed| Unchanged
+    RawHash -->|yes, or render escalation needed| Escalate{"Needs render?<br/>(recipe, override, or heuristic)"}
+
+    Escalate -->|yes| Render["render_page: Playwright,<br/>persistent browser, resource blocking"]
+    Render -->|timeout| RenderFail(["RenderTimeoutError<br/>-> classify -> retry/dead-letter"])
+    Render -->|success| Process
+    Escalate -->|no| Process["process_page: extract<br/>(boilerplate, tables, metadata, documents)"]
+
+    Process --> CleanHash{"clean_hash changed<br/>vs. current version?<br/>(Tier 3)"}
+    CleanHash -->|no| Cosmetic(["state=unchanged<br/>(cosmetic-only diff, no new version)"])
+    CleanHash -->|yes| NewVersion["Write new page_versions row<br/>(append-only, versioning.writer)"]
+
+    NewVersion --> Discover["Discover links on this page<br/>-> admit_and_enqueue each<br/>(back to Canonicalize, depth+1)"]
+    NewVersion --> Chunk["Chunk (structure-aware, token-bounded)"]
+    Chunk --> Diff["Diff chunk hashes vs. previous version<br/>(only new/changed chunks re-embedded)"]
+    Diff --> Embed["Embed changed chunks (batched)"]
+    Embed --> Index(["Upserted to pgvector + tsvector<br/>— now retrievable via /search and /ask"])

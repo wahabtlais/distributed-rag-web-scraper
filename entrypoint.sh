@@ -1,8 +1,8 @@
 #!/bin/sh
-# entrypoint.sh — dispatches the shared image onto one of five roles by
-# $ROLE (IMPLEMENTATION_PLAN.md Task 1.7). The sixth role, render-worker,
-# is served by Dockerfile.playwright's own entrypoint (Task 1.8) — Chromium
-# isn't installed in this image.
+# entrypoint.sh — dispatches the shared image onto its role by $ROLE
+# (IMPLEMENTATION_PLAN.md Task 1.7, extended by Task 1.12's `flower` case).
+# render-worker is served by Dockerfile.playwright's own image instead
+# (Task 1.8) — Chromium isn't installed in this one.
 #
 # Pool type and concurrency are fixed per role per ARCHITECTURE.md §9.1/§10.5
 # (fetch is network-wait bound and wants gevent + high concurrency; process
@@ -28,8 +28,10 @@ case "${ROLE:-}" in
         ;;
 
     scheduler)
-        log "role=scheduler -> celery beat"
-        exec celery -A ragcrawl.tasks.app beat --loglevel="${CELERY_LOG_LEVEL:-info}"
+        log "role=scheduler -> celery beat (leader-election gated, safe to run x2)"
+        exec celery -A ragcrawl.tasks.app beat \
+            --loglevel="${CELERY_LOG_LEVEL:-info}" \
+            --scheduler ragcrawl.tasks.beat.LeaderElectionScheduler
         ;;
 
     fetch-worker)
@@ -61,8 +63,15 @@ case "${ROLE:-}" in
             --max-tasks-per-child="${EMBED_MAX_TASKS_PER_CHILD:-200}"
         ;;
 
+    flower)
+        log "role=flower -> celery flower (queue/worker observability, Task 1.12)"
+        exec celery -A ragcrawl.tasks.app flower \
+            --port="${FLOWER_PORT:-5555}" \
+            --loglevel="${CELERY_LOG_LEVEL:-info}"
+        ;;
+
     *)
-        log "ERROR: unknown ROLE '${ROLE:-<unset>}'. Expected one of: api, scheduler, fetch-worker, process-worker, embed-worker (render-worker runs from Dockerfile.playwright, Task 1.8)."
+        log "ERROR: unknown ROLE '${ROLE:-<unset>}'. Expected one of: api, scheduler, fetch-worker, process-worker, embed-worker, flower (render-worker runs from Dockerfile.playwright, Task 1.8)."
         exit 1
         ;;
 esac

@@ -1,0 +1,64 @@
+# Declarative render recipes (IMPLEMENTATION_PLAN.md Task 2.12,
+# ARCHITECTURE.md §11.5).
+#
+# Adding a site here is a config change, not a code change: ragcrawl.fetcher.recipes
+# loads this file and matches a page's URL against each entry's glob `pattern`
+# in order, first match wins. A site with no matching entry gets the default
+# escalation heuristic (ragcrawl.fetcher.escalation) with no recipe-driven
+# render strategy.
+#
+# `render_policy`: never | auto | always. `auto` (the default) defers to the
+# heuristic; `never`/`always` force the decision outright.
+#
+# `strategy`: none | wait_selector | infinite_scroll | click_more | network_idle.
+
+sites:
+  # A conventional server-rendered docs site: never worth rendering, but if
+  # it ever is (render_policy: always elsewhere), wait for the main content
+  # region before reading the DOM.
+  - pattern: "https://docs.example.com/*"
+    render_policy: never
+    strategy: wait_selector
+    wait_selector: "#main-content"
+
+  # A single-page app whose content only exists after JS runs.
+  - pattern: "https://app.example.com/*"
+    render_policy: always
+    strategy: wait_selector
+    wait_selector: "[data-testid='app-ready']"
+
+  # An infinite-scroll listing page.
+  - pattern: "https://feed.example.com/*"
+    render_policy: always
+    strategy: infinite_scroll
+    infinite_scroll:
+      scroll_pause_seconds: 0.5
+      max_scrolls: 30
+      stability_checks: 2
+
+  # A "load more" paginated listing.
+  - pattern: "https://catalog.example.com/*"
+    render_policy: always
+    strategy: click_more
+    click_more:
+      selector: "button.load-more"
+      max_clicks: 15
+
+# Demo seed configuration (IMPLEMENTATION_PLAN.md Task 11.1, ragcrawl.cli.seed).
+# `make demo` crawls these. Deliberately the local, offline nginx fixture
+# site (tests/fixtures/generate_site.py) — not a real external site — so
+# the one-command demo works from a clean clone with no internet access
+# and never crawls anything this project doesn't itself own
+# (ARCHITECTURE.md §19's compliance stance).
+#
+# `fixture-site` (not `127.0.0.1:8090`) — `make demo` runs `seed` inside the
+# `api` container via the Compose network, where services address each
+# other by service name; `127.0.0.1:8090` is only reachable from the host
+# (docker-compose.test.yml's own published port, used by pytest instead).
+demo_seeds:
+  - name: "Fixture site demo crawl"
+    seed_urls:
+      - "http://fixture-site/index.html"
+    max_depth: 3
+    max_pages: 100
+    render_policy: auto

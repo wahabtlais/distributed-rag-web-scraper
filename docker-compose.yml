@@ -46,6 +46,175 @@ services:
           cpus: "0.5"
           memory: 256M
 
+  # --- Application roles (ARCHITECTURE.md §3.2/§5) ---------------------------
+  # One image (Dockerfile), one role per container via $ROLE (entrypoint.sh,
+  # Task 1.7). No `container_name` on any scalable role — Compose refuses
+  # `--scale` on a service with a fixed name (Task 1.12 DoD: `--scale
+  # fetch-worker=N`).
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      ROLE: api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ragcrawl-net
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      ROLE: scheduler
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ragcrawl-net
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+
+  fetch-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      ROLE: fetch-worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ragcrawl-net
+    restart: unless-stopped
+    # ~40MB RAM per ARCHITECTURE.md §5's profile table — gevent, one process,
+    # concurrency lives in greenlets, not OS processes/threads.
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  render-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.playwright
+    command: >
+      celery -A ragcrawl.tasks.app worker
+      --loglevel=info
+      --queues=q.render
+      --pool=prefork
+      --concurrency=2
+      --max-tasks-per-child=50
+    env_file: .env
+    environment:
+      ROLE: render-worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ragcrawl-net
+    restart: unless-stopped
+    # ~700MB RAM *per Chromium instance* (ARCHITECTURE.md §5's profile
+    # table) x concurrency=2 processes, each holding its own browser
+    # (Task 2.11's one-persistent-browser-per-worker-process design).
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+
+  process-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      ROLE: process-worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ragcrawl-net
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 512M
+
+  embed-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      ROLE: embed-worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ragcrawl-net
+    restart: unless-stopped
+    # Embedding model held in memory per process (ARCHITECTURE.md §5) —
+    # concurrency=2 prefork processes, each loading its own model copy.
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+
+  flower:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      ROLE: flower
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - ragcrawl-net
+    ports:
+      - "127.0.0.1:5555:5555"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+
 networks:
   ragcrawl-net:
     driver: bridge
