@@ -15,7 +15,7 @@ from functools import lru_cache
 
 import redis as redis_lib
 from celery.beat import PersistentScheduler
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -118,6 +118,10 @@ app.conf.beat_schedule = {
     "recrawl-planner": {"task": "ragcrawl.tasks.beat.recrawl_planner", "schedule": 60.0},
     "dlq-sweeper": {"task": "ragcrawl.tasks.beat.dlq_sweeper", "schedule": 300.0},
     "stats-rollup": {"task": "ragcrawl.tasks.beat.stats_rollup", "schedule": 60.0},
+    "job-completion-sweeper": {
+        "task": "ragcrawl.tasks.beat.job_completion_sweeper",
+        "schedule": 20.0,
+    },
 }
 app.conf.task_routes["ragcrawl.tasks.beat.*"] = {"queue": "q.fetch"}
 
@@ -153,6 +157,39 @@ def recrawl_planner() -> None:
                 },
                 priority=_RECRAWL_PRIORITY,
             )
+
+
+@app.task(name="ragcrawl.tasks.beat.job_completion_sweeper")  # type: ignore[untyped-decorator]
+def job_completion_sweeper() -> None:
+    """Marks a ``queued``/``running`` job ``completed`` once every URL it
+    has ever discovered has a terminal outcome (``fetched + failed ==
+    discovered``).
+
+    A real, previously-undiscovered gap: nothing anywhere else in the
+    codebase ever set a job's status to anything but its initial `queued`
+    (aside from the manual pause/resume/cancel endpoints) — a job that
+    finished 100% of its work still showed `queued` forever. Found live
+    while demoing (docs/DECISIONS.md, Task 11.1).
+
+    `discovered > 0` excludes a job that hasn't even started yet (both
+    counters at zero would otherwise look trivially "complete"). This can
+    also *reopen* a job — see `admit_and_enqueue` in `ragcrawl.tasks.fetch`,
+    which flips a completed job back to `running` the moment new discovery
+    admits another URL for it, so a stale "completed" label can't outlive
+    new work arriving (e.g. a slow `process_page` finding fresh links after
+    the sweep already ran).
+    """
+    with _session_factory()() as session:
+        session.execute(
+            update(CrawlJob)
+            .where(
+                CrawlJob.status.in_((CrawlJobStatus.QUEUED, CrawlJobStatus.RUNNING)),
+                CrawlJob.discovered > 0,
+                CrawlJob.discovered == CrawlJob.fetched + CrawlJob.failed,
+            )
+            .values(status=CrawlJobStatus.COMPLETED, finished_at=datetime.now(UTC))
+        )
+        session.commit()
 
 
 @app.task(name="ragcrawl.tasks.beat.dlq_sweeper")  # type: ignore[untyped-decorator]

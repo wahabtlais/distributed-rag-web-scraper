@@ -281,6 +281,16 @@ def admit_and_enqueue(
                 state=PageState.QUEUED,
             )
         )
+        # A newly-admitted URL means there's fresh work for this job — if
+        # the completion sweeper (ragcrawl.tasks.beat.job_completion_sweeper)
+        # already marked it COMPLETED before this later discovery arrived,
+        # that label is now stale. Only COMPLETED -> RUNNING; never touches
+        # a user's own PAUSED/CANCELLED.
+        session.execute(
+            update(CrawlJob)
+            .where(CrawlJob.id == uuid.UUID(job_id), CrawlJob.status == CrawlJobStatus.COMPLETED)
+            .values(status=CrawlJobStatus.RUNNING, finished_at=None)
+        )
         session.commit()
 
     # ARCHITECTURE.md §9.1: seeds/user-initiated recrawls get priority 9;

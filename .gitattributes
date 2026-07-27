@@ -1,0 +1,15 @@
+# No .gitattributes existed before, so Windows checkouts (core.autocrlf=true)
+# silently converted shell scripts' line endings to CRLF on checkout — which
+# is invisible until one of them is COPY'd into a Linux Docker image and
+# executed: a CRLF shebang line (`#!/bin/sh\r`) makes the kernel look for a
+# literal `/bin/sh\r` binary that doesn't exist, failing with a misleading
+# "exec /entrypoint.sh: no such file or directory". Found live when the
+# `scheduler` container crash-looped 7 times after a branch checkout
+# reintroduced CRLF into entrypoint.sh (docs/DECISIONS.md).
+#
+# Force LF for anything that ever runs as a script inside a container or a
+# Unix shell, regardless of the checkout platform's autocrlf setting.
+*.sh text eol=lf
+entrypoint.sh text eol=lf
+Dockerfile text eol=lf
+Dockerfile.playwright text eol=lf
