@@ -69,11 +69,16 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     restart: unless-stopped
+    # 1G, not 512M: unlike the other lightweight roles, `api` genuinely
+    # does real embedding + reranking work synchronously per request
+    # (semantic/hybrid search, /ask) — 512M measured at 99.85% under real
+    # load, causing severe thrashing (a 60s+ semantic search that should
+    # take under a second). See docs/DECISIONS.md.
     deploy:
       resources:
         limits:
           cpus: "1.0"
-          memory: 512M
+          memory: 1G
 
   scheduler:
     build:
